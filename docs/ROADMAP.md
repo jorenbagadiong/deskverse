@@ -2,7 +2,7 @@
 
 **Version 1.1:** Affiliate Ticket architecture (approved 2026-11-21)
 **Environment:** your own computer, Windows 11 + WSL2 Ubuntu
-**Current milestone:** DV-006C, Automatic Campaign Handoffs (complete).
+**Current milestone:** DV-007A, Tempo scheduling (in progress; Phases A–C implemented, Phase D acceptance hardening done, awaiting final acceptance).
 
 ## 1. Vision
 
@@ -65,23 +65,23 @@ approval required · one approved video per day._
 
 ## 4. Completed milestones
 
-| Milestone              | Description                      | Status                                                                                                                                         |
-| ---------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| DV-001                 | Brand and design system          | Complete                                                                                                                                       |
-| DV-002 / DV-002B       | Interactive 3D office            | Implemented; further phases planned                                                                                                            |
-| DV-003A                | Pixel Studio foundation          | Complete                                                                                                                                       |
-| DV-003B                | Real FFmpeg video rendering      | Complete                                                                                                                                       |
-| DV-003C                | Voiceover and music              | Complete                                                                                                                                       |
-| DV-003D1               | Render management and recovery   | Complete                                                                                                                                       |
-| DV-003D2               | Cinematic effects and EXIF       | Complete                                                                                                                                       |
-| DV-003D3               | Audio refinements                | Complete                                                                                                                                       |
-| WebP compatibility fix | WebP upload validation           | Complete                                                                                                                                       |
-| DV-004A                | Local PostgreSQL foundation      | Complete (see [database architecture](database-architecture.md))                                                                               |
-| DV-004B                | Affiliate Ticket management      | Complete (see [Affiliate Tickets](affiliate-tickets.md))                                                                                       |
-| DV-004C                | Durable campaign orchestrator    | Complete: infrastructure, verified with deterministic test runs (see [orchestrator](orchestrator.md))                                          |
-| DV-005A                | Scout: evidence-backed research  | Complete: research-only runs; full campaign still off (see [Scout research](scout-research.md))                                                |
-| DV-005B                | Quill: evidence-grounded scripts | Complete: scriptwriting-only runs from chosen Scout reports; no rendering (see [Quill scriptwriting](quill-scriptwriting.md))                  |
-| DV-005C                | Pixel: ticket video production   | Complete: video-only runs; verified MP4s awaiting Vera QA; full campaign still off (see [Pixel ticket production](pixel-ticket-production.md)) |
+| Milestone              | Description                      | Status                                                                                                                                                        |
+| ---------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DV-001                 | Brand and design system          | Complete                                                                                                                                                      |
+| DV-002 / DV-002B       | Interactive 3D office            | Implemented; further phases planned                                                                                                                           |
+| DV-003A                | Pixel Studio foundation          | Complete                                                                                                                                                      |
+| DV-003B                | Real FFmpeg video rendering      | Complete                                                                                                                                                      |
+| DV-003C                | Voiceover and music              | Complete                                                                                                                                                      |
+| DV-003D1               | Render management and recovery   | Complete                                                                                                                                                      |
+| DV-003D2               | Cinematic effects and EXIF       | Complete                                                                                                                                                      |
+| DV-003D3               | Audio refinements                | Complete                                                                                                                                                      |
+| WebP compatibility fix | WebP upload validation           | Complete                                                                                                                                                      |
+| DV-004A                | Local PostgreSQL foundation      | Complete (see [database architecture](database-architecture.md))                                                                                              |
+| DV-004B                | Affiliate Ticket management      | Complete (see [Affiliate Tickets](affiliate-tickets.md))                                                                                                      |
+| DV-004C                | Durable campaign orchestrator    | Complete: infrastructure, verified with deterministic test runs (see [orchestrator](orchestrator.md))                                                         |
+| DV-005A                | Scout: evidence-backed research  | Complete: research-only runs; full campaign later enabled by DV-006C (see [Scout research](scout-research.md))                                                |
+| DV-005B                | Quill: evidence-grounded scripts | Complete: scriptwriting-only runs from chosen Scout reports; no rendering (see [Quill scriptwriting](quill-scriptwriting.md))                                 |
+| DV-005C                | Pixel: ticket video production   | Complete: video-only runs; verified MP4s awaiting Vera QA; full campaign later enabled by DV-006C (see [Pixel ticket production](pixel-ticket-production.md)) |
 
 DV-001 to DV-003 are separate from the Affiliate Ticket system they support; DV-004A onwards build it.
 
@@ -138,14 +138,14 @@ no duplicate outputs after interruption or recovery.
   a time, crash-safe). Each video is checked with FFprobe, the disclosure
   is confirmed in real frames, and it is committed as a versioned,
   immutable deliverable "Technically verified — Awaiting Vera QA". Runs as
-  `pixel-render-v1`; the full campaign stays unavailable until automatic result handoffs are proven. See
+  `pixel-render-v1`; the full campaign became available with DV-006C's automatic result handoffs. See
   [Pixel ticket production](pixel-ticket-production.md).
   _Acceptance:_ one Affiliate Ticket progresses automatically from valid
   inputs to a verified video, without separate manual worker commands.
   _Status:_ each stage now runs and is verified on its own (research-only,
   scriptwriting-only and video-only runs). The automatic chain
-  (`campaign-v1`) stays off until automatic result handoffs, frozen media/rights selections and real campaign E2E tests pass, so this phase's
-  acceptance isn't met yet.
+  (`campaign-v1`) stayed off until automatic result handoffs, frozen media/rights selections and real campaign E2E tests passed; DV-006C met this phase's
+  acceptance.
 
 ### Phase 4: Review and approval
 
@@ -155,7 +155,7 @@ no duplicate outputs after interruption or recovery.
   Immutable reports distinguish pass, revision, owner input and unusable evidence
   from successful task completion. No automatic content revision loop or human
   approval. See [Vera quality assurance](vera-quality-assurance.md) for checks,
-  test evidence and limitations. Full campaign handoffs remain outstanding.
+  test evidence and limitations. Full campaign handoffs followed in DV-006C.
 - **DV-006B: Approval Inbox** (complete). `/approvals` records
   explicit decisions against exact Pixel and Vera versions. The inbox provides
   a per-video checklist, audit history and independently evaluated bulk review.
@@ -174,6 +174,11 @@ products are processing, blocked or under revision.
 - **DV-007A: Tempo (scheduling).** `/schedule` with publishing windows,
   daily limits, time zones, conflicts, priorities and rescheduling. Only
   approved content is scheduled.
+  _Status:_ in progress. Phase A (scheduling contract, migration
+  `0009_tempo_scheduling`, persistent invalidation, quotas and time zones) and
+  Phase B (local scheduling APIs under `/api/schedule`) and Phase C (the
+  `/schedule` page) are implemented; final acceptance is pending. See
+  [Tempo scheduling](tempo-scheduling.md).
 - **DV-007B: Relay (publishing).** Prepare MP4 exports, captions,
   disclosures and links. Record manual publishing confirmations first; add
   authorised official publishing integrations later, if they are available.

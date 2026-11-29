@@ -56,6 +56,7 @@ export async function seedVideos(options: {
   fixturePort: number
   count: number
   unspecified?: boolean
+  platform?: string
 }) {
   const t = await seedTicket({
     ...options,

@@ -308,8 +308,8 @@ pause/resume, cancel, recovery and run events. It has no queue of its own.
 - `planRun` takes an **explicit** workflow and validates it: it must
   exist, match the mode, and be available here. Research needs retrieval
   on and at least one product with a usable reference.
-- The full campaign `campaign-v1` (the default for production) is still
-  refused with a 503: "Full campaign automation isn't available yet:
+- At DV-005A, the full campaign `campaign-v1` (the default for production) was still
+  refused with a 503 (enabled since DV-006C): "Full campaign automation isn't available yet:
   Quill (DV-005B), Pixel (DV-005C), and Vera (DV-006A) aren't built."
   Scout existing is not permission to start a campaign.
 - Verification handlers still run only on guarded test databases.

@@ -303,6 +303,7 @@ describe("backup and restore with Scout research", () => {
           "0006_vera_reviews",
           "0007_approval_inbox",
           "0008_automatic_campaign_handoffs",
+          "0009_tempo_scheduling",
         ])
         const kept = (
           await pool.query("SELECT kind, payload FROM task_results")

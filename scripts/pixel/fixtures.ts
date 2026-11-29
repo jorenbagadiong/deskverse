@@ -145,6 +145,8 @@ export async function seedTicket(opts: {
   products: SeedProduct[]
   title?: string
   runStandalone?: boolean
+  /** Ticket platform (default tiktok). */
+  platform?: string
 }): Promise<SeededTicket> {
   const { pool, dataRoot } = opts
   const db = createDatabase(pool)
@@ -156,6 +158,7 @@ export async function seedTicket(opts: {
   const input = validateNewTicket({
     title: opts.title ?? `Pixel ${randomUUID().slice(0, 6)}`,
     requestId: randomUUID(),
+    ...(opts.platform ? { platform: opts.platform } : {}),
   })
   if (!input.ok) throw new Error("bad ticket")
   const ticket = (await createTicket(db, input.value)).ticket

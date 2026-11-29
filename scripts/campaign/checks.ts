@@ -174,7 +174,7 @@ export async function verifyCampaignBackup(
       dataRoot: restoredRoot,
       journal,
     })
-    assert.equal(restore.migration, "0008_automatic_campaign_handoffs")
+    assert.equal(restore.migration, "0009_tempo_scheduling")
     const { rows: restored } = await restoredPool.query(
       "SELECT campaign_selection, campaign_selection_checksum FROM run_product_snapshots WHERE run_id=$1 ORDER BY position",
       [runId],

@@ -136,8 +136,8 @@ Range endpoint. There is no Approve or Publish action. QA pass is labelled
 
 ## Campaign handoff audit and explicit gate
 
-`campaign-v1` remains **disabled**, even when all four production handlers are
-registered. `workflowAvailable` checks the independent `CAMPAIGN_READY = false`;
+At DV-006A, `campaign-v1` remained **disabled**, even with all four production handlers
+registered. DV-006C later enabled it ([Automatic campaign handoffs](automatic-campaign-handoffs.md)). `workflowAvailable` checks the independent `CAMPAIGN_READY = false`;
 `productionAvailable` uses that gate. `availableWorkflows` lists standalone
 workflows only, and `selectWorkflow` refuses campaigns even if a caller passes
 `productionAvailable: true`. Pixel and Vera planning require explicit hooks.

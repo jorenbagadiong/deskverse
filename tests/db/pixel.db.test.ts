@@ -787,7 +787,7 @@ describe("backup and restore with ticket videos", () => {
         })
         expect(manifest.formatVersion).toBe(3)
         expect(manifest.database.migrations.current).toBe(
-          "0008_automatic_campaign_handoffs",
+          "0009_tempo_scheduling",
         )
         expect(manifest.ticketVideos?.deliverables).toBe(1)
         expect(

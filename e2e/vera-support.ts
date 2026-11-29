@@ -56,10 +56,13 @@ export async function seeded(
   n = 4,
   rights = "owned",
   runStandalone = true,
+  platform = "tiktok",
 ) {
   let ticket = (
     await (
-      await request.post("/api/tickets", { data: { requestId: rid(), title } })
+      await request.post("/api/tickets", {
+        data: { requestId: rid(), title, platform },
+      })
     ).json()
   ).ticket
   ticket = (

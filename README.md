@@ -70,8 +70,12 @@ Windows GPU.
 your computer. It's optional: everything else works without it, and the
 studio explains how to install it. In WSL: `sudo apt install -y ffmpeg` (see
 [video architecture §2](docs/video-architecture.md#2-installing-ffmpeg-windows-11--wsl2-ubuntu)).
-Because Pixel Studio accepts uploads and runs FFmpeg, start the server bound
-to this computer only: `yarn dev -H 127.0.0.1`.
+Because Pixel Studio accepts uploads and runs FFmpeg, the server must only be
+reachable from this computer: `yarn dev` and `yarn start` bind to
+`127.0.0.1`. Don't start Next.js another way (for example `npx next dev`),
+which listens on every network interface; see
+[video architecture](docs/video-architecture.md) for why the header checks
+alone aren't enough.
 
 ### Windows (WSL 2)
 
@@ -309,7 +313,7 @@ has a GPU (for example native Windows). Details and the exact list:
 
 Pixel renders a silent, captioned vertical video from a Quill script and
 the product's own images. **Video only:** nothing is published, and the
-full campaign stays unavailable until automatic pinned result handoffs and frozen media/rights selections are verified.
+full campaign stayed unavailable until automatic pinned result handoffs and frozen media/rights selections were verified; DV-006C enabled it.
 
 - **Pick the script and images:** in a Ready ticket's **Pixel Videos**
   section, choose a script and 3–6 images per product (confirm media
@@ -722,8 +726,8 @@ Rendering, uploads and downloads followed in DV-003B (above).
 ## Future milestones
 
 The plan from here is the Affiliate Ticket workflow in
-[docs/ROADMAP.md](docs/ROADMAP.md). Next is **DV-005C: Pixel** (rendering Quill scripts through Pixel
-Studio's pipeline and a shared render gate).
+[docs/ROADMAP.md](docs/ROADMAP.md). DV-005C through DV-006C are complete. Next is **DV-007A: Tempo
+scheduling** (in progress); Relay publishing (DV-007B) follows.
 Earlier ideas:
 
 - **Remaining AI team.** Quill, Vera, Relay and Ledger join the office using
@@ -766,3 +770,13 @@ Pixel → Vera campaign with exact persisted handoffs. Use a Ready ticket and a
 compatible Linux or WSL worker. See
 [Automatic campaign handoffs](docs/automatic-campaign-handoffs.md) for the
 launch contract, worker requirements and verification commands.
+
+### Tempo scheduling (DV-007A, in progress)
+
+Tempo's scheduling contract, migration `0009_tempo_scheduling`, owner-zone
+daily quotas, persistent approval invalidation and local `/api/schedule`
+APIs are implemented, with the **Schedule** page (`/schedule`) for
+preferences, calendar and agenda, approved videos, scheduling, rescheduling,
+cancellation, reconfirmation and bulk scheduling. Scheduled never means
+Published: a due video is Due — Awaiting Relay.
+See [Tempo scheduling](docs/tempo-scheduling.md).

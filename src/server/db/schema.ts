@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -10,6 +11,7 @@ import {
   pgTable,
   text,
   primaryKey,
+  time,
   timestamp,
   unique,
   uniqueIndex,
@@ -1441,6 +1443,15 @@ export const approvalDecisions = pgTable(
       t.deliverableId,
       t.previousId,
     ),
+    // DV-007A: lets a Tempo schedule reference the exact decision and its pins.
+    unique("approval_decisions_schedule_pin_unique").on(
+      t.id,
+      t.deliverableId,
+      t.reviewId,
+      t.reviewVersion,
+      t.reviewChecksum,
+      t.deliverableSha256,
+    ),
     uniqueIndex("approval_decisions_root_unique")
       .on(t.deliverableId)
       .where(sql`${t.previousId} IS NULL`),
@@ -1520,8 +1531,247 @@ export const approvalDecisions = pgTable(
   ],
 )
 
+/**
+ * Tempo scheduling (DV-007A Phase A). The owner's structured preferences
+ * (one row), schedules pinned to an exact human-approved Pixel video, and
+ * their append-only history. Persistent invalidation, pin consistency and
+ * immutability triggers are hand-written in drizzle/0009_tempo_scheduling.sql.
+ * Scheduled never means Published: nothing here publishes.
+ */
+export const tempoSettings = pgTable(
+  "tempo_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    ownerTimeZone: text("owner_time_zone").notNull(),
+    dailyLimit: integer("daily_limit").notNull().default(1),
+    platformLimits: jsonb("platform_limits")
+      .$type<Record<string, number>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    windows: jsonb("windows")
+      .$type<{ days: number[]; start: string; end: string }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    version: integer("version").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    check("tempo_settings_singleton_check", sql`${t.id} = 1`),
+    check(
+      "tempo_settings_zone_check",
+      sql`char_length(${t.ownerTimeZone}) BETWEEN 1 AND 64 AND (now() AT TIME ZONE ${t.ownerTimeZone}) IS NOT NULL`,
+    ),
+    check("tempo_settings_limit_check", sql`${t.dailyLimit} BETWEEN 1 AND 10`),
+    check(
+      "tempo_settings_platform_limits_check",
+      sql`jsonb_typeof(${t.platformLimits}) = 'object' AND pg_column_size(${t.platformLimits}) <= 1024`,
+    ),
+    check(
+      "tempo_settings_windows_check",
+      sql`jsonb_typeof(${t.windows}) = 'array' AND jsonb_array_length(${t.windows}) <= 14 AND pg_column_size(${t.windows}) <= 4096`,
+    ),
+    check("tempo_settings_version_check", sql`${t.version} >= 1`),
+  ],
+)
+
+export const tempoSchedules = pgTable(
+  "tempo_schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ticketId: uuid("ticket_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => pixelDeliverables.id, { onDelete: "restrict" }),
+    deliverableVersion: integer("deliverable_version").notNull(),
+    deliverableSha256: text("deliverable_sha256").notNull(),
+    reviewId: uuid("review_id").notNull(),
+    reviewVersion: integer("review_version").notNull(),
+    reviewChecksum: text("review_checksum").notNull(),
+    decisionId: uuid("decision_id").notNull(),
+    platform: text("platform").notNull(),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+    timeZone: text("time_zone").notNull(),
+    localDate: date("local_date", { mode: "string" }).notNull(),
+    localTime: time("local_time", { precision: 0 }).notNull(),
+    utcOffsetMinutes: integer("utc_offset_minutes").notNull(),
+    ownerTimeZone: text("owner_time_zone").notNull(),
+    quotaDate: date("quota_date", { mode: "string" }).notNull(),
+    priority: text("priority").notNull().default("normal"),
+    status: text("status").notNull().default("scheduled"),
+    revision: integer("revision").notNull().default(1),
+    invalidatedAt: timestamp("invalidated_at", { withTimezone: true }),
+    invalidationReason: text("invalidation_reason"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelReason: text("cancel_reason"),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    supersededBy: uuid("superseded_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: "tempo_schedules_review_pin_fk",
+      columns: [
+        t.reviewId,
+        t.ticketId,
+        t.productId,
+        t.deliverableId,
+        t.deliverableVersion,
+        t.deliverableSha256,
+        t.reviewVersion,
+        t.reviewChecksum,
+      ],
+      foreignColumns: [
+        veraReviews.id,
+        veraReviews.ticketId,
+        veraReviews.productId,
+        veraReviews.deliverableId,
+        veraReviews.deliverableVersion,
+        veraReviews.deliverableSha256,
+        veraReviews.reviewVersion,
+        veraReviews.checksum,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "tempo_schedules_decision_pin_fk",
+      columns: [
+        t.decisionId,
+        t.deliverableId,
+        t.reviewId,
+        t.reviewVersion,
+        t.reviewChecksum,
+        t.deliverableSha256,
+      ],
+      foreignColumns: [
+        approvalDecisions.id,
+        approvalDecisions.deliverableId,
+        approvalDecisions.reviewId,
+        approvalDecisions.reviewVersion,
+        approvalDecisions.reviewChecksum,
+        approvalDecisions.deliverableSha256,
+      ],
+    }).onDelete("restrict"),
+    uniqueIndex("tempo_schedules_active_deliverable_unique")
+      .on(t.deliverableId)
+      .where(sql`${t.status} = 'scheduled'`),
+    uniqueIndex("tempo_schedules_active_product_unique")
+      .on(t.productId)
+      .where(sql`${t.status} = 'scheduled'`),
+    index("tempo_schedules_quota_idx")
+      .on(t.quotaDate, t.platform)
+      .where(sql`${t.status} = 'scheduled'`),
+    index("tempo_schedules_due_idx")
+      .on(t.scheduledAt)
+      .where(sql`${t.status} = 'scheduled'`),
+    index("tempo_schedules_ticket_idx").on(t.ticketId, t.createdAt),
+    check(
+      "tempo_schedules_platform_check",
+      sql`${t.platform} IN ('tiktok', 'instagram_reels', 'youtube_shorts', 'other')`,
+    ),
+    check(
+      "tempo_schedules_priority_check",
+      sql`${t.priority} IN ('low', 'normal', 'high')`,
+    ),
+    check(
+      "tempo_schedules_status_check",
+      sql`${t.status} IN ('scheduled', 'cancelled', 'superseded')`,
+    ),
+    check("tempo_schedules_revision_check", sql`${t.revision} >= 1`),
+    check(
+      "tempo_schedules_hash_check",
+      sql`${t.deliverableSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      "tempo_schedules_minute_check",
+      sql`date_trunc('minute', ${t.scheduledAt}) = ${t.scheduledAt}`,
+    ),
+    check(
+      "tempo_schedules_zone_check",
+      sql`char_length(${t.timeZone}) BETWEEN 1 AND 64 AND char_length(${t.ownerTimeZone}) BETWEEN 1 AND 64`,
+    ),
+    check(
+      "tempo_schedules_offset_check",
+      sql`${t.utcOffsetMinutes} BETWEEN -840 AND 840 AND (${t.scheduledAt} AT TIME ZONE 'UTC') + make_interval(mins => ${t.utcOffsetMinutes}) = ${t.localDate} + ${t.localTime}`,
+    ),
+    check(
+      "tempo_schedules_local_check",
+      sql`(${t.scheduledAt} AT TIME ZONE ${t.timeZone}) = ${t.localDate} + ${t.localTime}`,
+    ),
+    check(
+      "tempo_schedules_quota_date_check",
+      sql`(${t.scheduledAt} AT TIME ZONE ${t.ownerTimeZone})::date = ${t.quotaDate}`,
+    ),
+    check(
+      "tempo_schedules_invalidation_check",
+      sql`(${t.invalidatedAt} IS NULL) = (${t.invalidationReason} IS NULL) AND (${t.invalidationReason} IS NULL OR ${t.invalidationReason} IN ('approval_changed', 'new_pixel_version', 'new_vera_review', 'ticket_archived', 'ticket_inputs_changed', 'product_inputs_changed', 'product_removed', 'product_references_changed', 'product_media_changed', 'eligibility_failed', 'preferences_changed'))`,
+    ),
+    check(
+      "tempo_schedules_cancel_check",
+      sql`(${t.status} = 'cancelled') = (${t.cancelledAt} IS NOT NULL) AND (${t.cancelledAt} IS NULL) = (${t.cancelReason} IS NULL) AND (${t.cancelReason} IS NULL OR (length(btrim(${t.cancelReason})) > 0 AND char_length(${t.cancelReason}) <= 500))`,
+    ),
+    check(
+      "tempo_schedules_supersede_check",
+      sql`(${t.status} = 'superseded') = (${t.supersededAt} IS NOT NULL) AND (${t.supersededAt} IS NULL) = (${t.supersededBy} IS NULL) AND ${t.supersededBy} IS DISTINCT FROM ${t.id}`,
+    ),
+  ],
+)
+
+export const tempoScheduleEvents = pgTable(
+  "tempo_schedule_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scheduleId: uuid("schedule_id")
+      .notNull()
+      .references(() => tempoSchedules.id, { onDelete: "restrict" }),
+    revision: integer("revision").notNull(),
+    kind: text("kind").notNull(),
+    reason: text("reason"),
+    details: jsonb("details")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    requestId: uuid("request_id").unique(),
+    requestHash: text("request_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    unique("tempo_schedule_events_revision_unique").on(
+      t.scheduleId,
+      t.revision,
+    ),
+    check(
+      "tempo_schedule_events_kind_check",
+      sql`${t.kind} IN ('created', 'rescheduled', 'cancelled', 'superseded', 'invalidated', 'reconfirmed')`,
+    ),
+    check(
+      "tempo_schedule_events_request_check",
+      sql`(${t.requestId} IS NULL) = (${t.requestHash} IS NULL) AND (${t.requestHash} IS NULL OR ${t.requestHash} ~ '^[0-9a-f]{64}$') AND ((${t.kind} IN ('created', 'rescheduled', 'cancelled', 'reconfirmed')) = (${t.requestId} IS NOT NULL))`,
+    ),
+    check(
+      "tempo_schedule_events_reason_check",
+      sql`(${t.kind} = 'invalidated') = (${t.reason} IS NOT NULL)`,
+    ),
+    check(
+      "tempo_schedule_events_details_check",
+      sql`jsonb_typeof(${t.details}) = 'object' AND pg_column_size(${t.details}) <= 8192`,
+    ),
+  ],
+)
+
 export const schema = {
   approvalDecisions,
+  tempoSettings,
+  tempoSchedules,
+  tempoScheduleEvents,
   veraReviews,
   veraFindings,
   appMetadata,

@@ -511,6 +511,13 @@ interrupted temp files and deletes drafts untouched for an hour. It never
 touches queued or rendering jobs, completed videos, or failed and cancelled
 jobs. Those are only removed when you delete them.
 
+A draft is the upload folder Pixel Studio creates when you press Render; your
+images and text stay in the browser form, so an abandoned draft holds at most
+copies of uploads. A job folder whose `job.json` can't be read (damaged, or
+written by a newer version) is never deleted by cleanup, because it may hold a
+completed video. Only a folder with no `job.json` and no uploaded or rendered
+files (an interrupted job creation) counts as abandoned.
+
 ### Restart recovery
 
 On startup the server:
@@ -520,7 +527,13 @@ On startup the server:
    inside Pixel Studio's private job storage);
 2. marks jobs still `queued` or `rendering` as `failed` with the reason
    "interrupted", and removes their partial output and scratch files;
-3. leaves completed, failed and cancelled jobs as they are.
+3. leaves completed, failed and cancelled jobs as they are;
+4. runs the same cleanup with a one-day limit: drafts untouched for a day
+   are deleted, plus scratch and temp files.
+
+Startup here means the first Pixel Studio API request after the server
+starts (for example opening `/studio/pixel`), not the server process start.
+Ticket renders and ticket media don't use this storage.
 
 Interrupted jobs can then be retried. A render is never resumed halfway.
 
@@ -812,13 +825,20 @@ folder in the system temp directory.
 | Hosting           | Rendering is **disabled** (503) when a hosting platform is detected (`VERCEL`, `NETLIFY`, `RENDER`, `FLY_APP_NAME`, `RAILWAY_ENVIRONMENT`, `K_SERVICE`, `AWS_LAMBDA_FUNCTION_NAME`, `DYNO`) or `DESKVERSE_DISABLE_LOCAL_RENDERING=1` is set.     |
 
 **These checks are not authentication.** Headers can be forged by a program
-that reaches the port directly. `next dev` / `next start` listen on all
-interfaces by default, so run Deskverse bound to loopback:
+that reaches the port directly. Next.js keeps a client-sent
+`X-Forwarded-For`/`X-Forwarded-Host` (it only fills them in when missing), so
+a program on another machine can claim to be `127.0.0.1`. Plain `next dev` /
+`next start` listen on all interfaces, so Deskverse's own scripts bind to
+loopback:
 
 ```bash
-yarn dev   -H 127.0.0.1
-yarn start -H 127.0.0.1
+yarn dev     # next dev   -H 127.0.0.1
+yarn start   # next start -H 127.0.0.1
 ```
+
+Don't run `npx next dev` or `next start` without `-H 127.0.0.1`. Check the
+binding with `ss -ltn 'sport = :3000'`: it must show `127.0.0.1:3000`, never
+`*:3000` or `0.0.0.0:3000`.
 
 WSL's localhost forwarding still lets your Windows browser reach
 `http://localhost:3000`. Don't deploy Pixel Studio's rendering anywhere

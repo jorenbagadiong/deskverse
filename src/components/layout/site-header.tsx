@@ -12,6 +12,7 @@ const nav = [
   { href: "/", label: "Overview", className: "max-[549px]:hidden" },
   { href: "/tickets", label: "Tickets" },
   { href: "/approvals", label: "Approvals" },
+  { href: "/schedule", label: "Schedule" },
   { href: "/office", label: "Office" },
   { href: "/studio/pixel", label: "Studio" },
   { href: "/brand", label: "Brand", className: "max-[549px]:hidden" },

@@ -256,6 +256,7 @@ describe("DV-004B-era backups migrate forward", () => {
           "0006_vera_reviews",
           "0007_approval_inbox",
           "0008_automatic_campaign_handoffs",
+          "0009_tempo_scheduling",
         ])
         expect(
           (

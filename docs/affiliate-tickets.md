@@ -321,7 +321,9 @@ a killed run are removed at the next start.
   that matches the current ticket and product exactly: after any edit, run
   Scout again before writing new scripts. See
   [Quill scriptwriting](quill-scriptwriting.md).
-- **Next: DV-005C, Pixel.**
+- **Later milestones:** Pixel (DV-005C), Vera (DV-006A), the Approval Inbox
+  (DV-006B), automatic campaigns (DV-006C) and Tempo scheduling (DV-007A, in
+  progress). See [ROADMAP.md](ROADMAP.md).
 
 ### Human review of completed videos
 

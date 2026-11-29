@@ -50,8 +50,8 @@ works with no model installed.
   One task per **selected** product; products progress independently.
 - Quill reads only the database, so it is always registered and always
   available. It doesn't need Scout's retrieval switch.
-- The full campaign (`campaign-v1`) is **still refused** with a 503,
-  which since DV-005C names only Vera (DV-006A). Scout research (`scout-research-v1`)
+- At DV-005B, the full campaign (`campaign-v1`) was **still refused** with a 503,
+  which from DV-005C named only Vera (DV-006A). DV-006C enabled it. Scout research (`scout-research-v1`)
   is unchanged.
 
 ## 3. Choosing research, and when it's refused

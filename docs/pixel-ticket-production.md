@@ -3,7 +3,7 @@
 Pixel turns a **Quill script** and the product's **own images** into a
 silent, captioned 1080×1920 MP4. It uses the same FFmpeg engine as Pixel
 Studio. **Video only:** Pixel publishes nothing, and the full campaign
-(`campaign-v1`) stays off until automatic pinned result handoffs and frozen media/rights selections are verified. A finished video is
+(`campaign-v1`) stayed off until automatic pinned result handoffs and frozen media/rights selections were verified (DV-006C enabled it). A finished video is
 labelled **"Technically verified — Awaiting Vera QA"**.
 
 ## Using it

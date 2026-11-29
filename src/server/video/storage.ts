@@ -348,7 +348,8 @@ export interface VideoStorage {
    * Removes abandoned temporary data: scratch files of inactive jobs, stray
    * temp files, and drafts (uploads never rendered) older than
    * `draftOlderThanMs`. Never touches queued, rendering, completed, failed
-   * or cancelled jobs' uploads or videos.
+   * or cancelled jobs' uploads or videos, nor a folder whose job.json
+   * can't be read.
    */
   cleanupAbandoned(options: {
     draftOlderThanMs: number
@@ -924,6 +925,7 @@ export function createVideoStorage(
         await withLock(id, async () => {
           const dir = resolveInside(jobsDir, id)
           let state: RenderJobState | null = null
+          let metadata: "ok" | "missing" | "corrupt" = "ok"
           let updatedAt: number
           try {
             const job = await readJobFrom(dir, id)
@@ -931,12 +933,22 @@ export function createVideoStorage(
             updatedAt = Date.parse(job.updatedAt)
           } catch (error) {
             if (!(error instanceof StorageError)) throw error
+            metadata = error.code === "not-found" ? "missing" : "corrupt"
             updatedAt = (await fs.lstat(dir)).mtimeMs
           }
           // Active jobs are never touched.
           if (state === "queued" || state === "rendering") return
           const sizes = await folderSizes(dir)
-          if ((state === "draft" || state === null) && updatedAt < cutoff) {
+          // A folder whose metadata can't be read may be a completed video or
+          // uploads (a damaged or newer job.json): it is never deleted. Only a
+          // folder with no job.json and no uploaded or rendered files (an
+          // interrupted job creation) counts as abandoned.
+          const abandoned =
+            state === "draft" ||
+            (metadata === "missing" &&
+              !(await hasFiles(resolveInside(dir, "assets"))) &&
+              !(await hasFiles(resolveInside(dir, "output"))))
+          if (abandoned && updatedAt < cutoff) {
             await fs.rm(dir, { recursive: true, force: true })
             result.removedDrafts++
             result.freedBytes += sizes.total
@@ -1033,6 +1045,16 @@ async function sizeOf(file: string) {
     return (await fs.lstat(file)).size
   } catch (error) {
     if (isErrno(error, "ENOENT")) return 0
+    throw error
+  }
+}
+
+/** Whether a folder holds any entry at all (missing folder: false). */
+async function hasFiles(dir: string) {
+  try {
+    return (await fs.readdir(dir)).length > 0
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return false
     throw error
   }
 }

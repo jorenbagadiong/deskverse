@@ -31,6 +31,7 @@ describe("Approval Inbox migration", () => {
       expect(await runMigrations(pool, journal, folder)).toEqual([
         "0007_approval_inbox",
         "0008_automatic_campaign_handoffs",
+        "0009_tempo_scheduling",
       ])
       expect(await runMigrations(pool, journal, folder)).toEqual([])
       expect(
@@ -74,7 +75,7 @@ describe("Approval Inbox migration", () => {
         dataRoot: path.join(root, "restored"),
         journal,
       })
-      expect(restore.migration).toBe("0008_automatic_campaign_handoffs")
+      expect(restore.migration).toBe("0009_tempo_scheduling")
       expect(restore.tables.approval_decisions).toBe(0)
     } finally {
       if (!pool.ended) await pool.end()

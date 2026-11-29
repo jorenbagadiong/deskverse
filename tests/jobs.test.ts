@@ -673,6 +673,44 @@ describe("history and storage accounting", () => {
       await fs.readdir(path.join(storage.root, "jobs", active, "work")),
     ).toEqual(["scene.png"])
   })
+
+  it("never deletes a job folder with unreadable metadata, only an empty one without job.json", async () => {
+    // Cleanup runs a day later (real directory times are older than the cutoff).
+    const later = () => new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)
+    const corrupt = await preparedJob()
+    const corruptDir = path.join(storage.root, "jobs", corrupt)
+    await fs.writeFile(path.join(corruptDir, "output", "video.mp4"), "mp4")
+    await fs.writeFile(path.join(corruptDir, "job.json"), "{ damaged")
+    const newer = await preparedJob()
+    const newerDir = path.join(storage.root, "jobs", newer)
+    const job = JSON.parse(
+      await fs.readFile(path.join(newerDir, "job.json"), "utf8"),
+    )
+    await fs.writeFile(
+      path.join(newerDir, "job.json"),
+      JSON.stringify({ ...job, state: "state-from-a-newer-version" }),
+    )
+    const uploadsOnly = await preparedJob()
+    const uploadsDir = path.join(storage.root, "jobs", uploadsOnly)
+    await fs.rm(path.join(uploadsDir, "job.json"))
+    const empty = createRenderJobId()
+    const emptyDir = path.join(storage.root, "jobs", empty)
+    for (const sub of ["", "assets", "work", "output"])
+      await fs.mkdir(path.join(emptyDir, sub), { recursive: true })
+
+    const result = await createVideoStorage(base, {
+      now: later,
+    }).cleanupAbandoned({ draftOlderThanMs: 24 * 60 * 60 * 1000 })
+
+    expect(result.removedDrafts).toBe(1)
+    await expect(fs.stat(emptyDir)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(
+      await fs.readFile(path.join(corruptDir, "output", "video.mp4"), "utf8"),
+    ).toBe("mp4")
+    expect(await fs.readdir(path.join(corruptDir, "assets"))).toHaveLength(3)
+    expect(await fs.readdir(path.join(newerDir, "assets"))).toHaveLength(3)
+    expect(await fs.readdir(path.join(uploadsDir, "assets"))).toHaveLength(3)
+  })
 })
 
 describe("process cancellation in the runners (real processes)", () => {

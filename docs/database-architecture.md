@@ -536,3 +536,13 @@ exact video and Vera report pins, human checklist snapshots and decision
 timestamps. Format-3 backups include the new table and its row count alongside
 the existing Pixel media and Vera reports. See the [Approval Inbox](approval-inbox.md)
 for the transition rules, local access model and verification procedure.
+
+### Tempo scheduling (DV-007A Phase A)
+
+Migration `0009_tempo_scheduling` adds `tempo_settings`, `tempo_schedules`
+and the append-only `tempo_schedule_events`, plus a pin key on
+`approval_decisions`. Triggers on tickets, products, references, assets,
+Pixel deliverables, Vera reviews and approval decisions persistently
+invalidate affected schedules. Format-3 backups include the new tables
+through the PostgreSQL dump and row-count manifest; the manifest format is
+unchanged. See [Tempo scheduling](tempo-scheduling.md).

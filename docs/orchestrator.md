@@ -10,8 +10,8 @@ research, scripts, rendering, review, publishing or analytics.
 ([Scout research](scout-research.md)), and the research-only workflow
 `scout-research-v1`. See [§16](#16-dv-005a-additions).
 
-- **The full campaign is refused** ("Full campaign automation isn't
-  available yet") until automatic versioned result handoffs and frozen media/rights selections pass campaign E2E verification.
+- **The full campaign was refused** ("Full campaign automation isn't
+  available yet") until automatic versioned result handoffs and frozen media/rights selections passed campaign E2E verification. (Superseded: since DV-006C the automatic campaign is enabled; see [Automatic campaign handoffs](automatic-campaign-handoffs.md).)
   Research-only runs (Scout) are allowed when source retrieval is on,
   scriptwriting-only runs (Quill, DV-005B, `quill-script-v1`) always, and
   video-only runs (Pixel, DV-005C, `pixel-render-v1`) when FFmpeg is ready;
@@ -411,8 +411,8 @@ It checks:
 
 ## 15. Limitations and next steps
 
-- **Three production handlers (Scout, Quill, Pixel).** The full campaign is
-  refused until DV-006A (Vera).
+- **Three production handlers (Scout, Quill, Pixel).** The full campaign was
+  refused until DV-006A (Vera) and the DV-006C handoffs.
 - **The Workflow section polls** (every 2 s) rather than receiving pushed
   updates.
 - **Worker identities are per process** (`worker-<pid>-<random>`). Since
@@ -511,8 +511,8 @@ commits `vera_reviews`, ordered `vera_findings`, compact `task_results` and task
 completion under the current fence. A negative QA verdict still completes a
 successfully recorded task. No second queue is added.
 
-All four handlers existing does not make `campaign-v1` executable. The separate
-`CAMPAIGN_READY` gate remains false, and `selectWorkflow` refuses production
+At DV-006A, all four handlers existing did not make `campaign-v1` executable. The separate
+`CAMPAIGN_READY` gate remained false (DV-006C set it to true), and `selectWorkflow` refuses production
 campaign planning regardless of caller availability flags. Dependency promotion
 currently queues descendants without resolving upstream results. Missing work:
 Scout report → Quill pin, Quill script → Pixel immutable manifest from approved

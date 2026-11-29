@@ -64,6 +64,13 @@
       "when": 1795496759511,
       "tag": "0008_automatic_campaign_handoffs",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795837654538,
+      "tag": "0009_tempo_scheduling",
+      "breakpoints": true
     }
   ]
 }
