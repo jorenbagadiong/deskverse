@@ -1,10 +1,10 @@
-# Relay publishing (DV-007B1, mock-first)
+# Relay publishing (DV-007B1–B2, mock-first)
 
 Relay prepares verified export packages for approved, scheduled videos and
 tracks what happens to them. DV-007B1 is **mock-first**: the only channels
 are three simulated demo channels, nothing is ever uploaded or published,
-and a simulated result is always labelled **Simulated — Not Actually
-Published**.
+and a simulated result is always labelled **SIMULATED — NOT ACTUALLY
+PUBLISHED**.
 
 ## Guarantees
 
@@ -51,11 +51,51 @@ permission to publish) → **Preview** → **Export** (local downloads) →
 | ----------------- | -------------------------------------------------------- | ------------------------------------------- |
 | `prepared`        | Package built and verified                               | Owner (Prepare)                             |
 | `exported`        | Package downloaded or opened locally — **not published** | Owner (Export)                              |
-| `simulated`       | Mock adapter ran: **Simulated — Not Actually Published** | Owner (Simulate), demo channels only        |
+| `simulated`       | Mock adapter ran: **SIMULATED — NOT ACTUALLY PUBLISHED** | Owner (Simulate), demo channels only        |
 | `needs_attention` | Something changed; export and simulation are blocked     | Tempo trigger or a failed check (see below) |
 
 `simulated` and `needs_attention` are final. A flagged package never
 becomes valid again, even if the cause is reverted: prepare a new one.
+
+## Mock publishing workflow (DV-007B2)
+
+1. Choose a schedule under **Ready to prepare**, review the post text and
+   save it, then **Prepare package**.
+2. Review the package (video, channel, caption and disclosure, frozen link,
+   schedule, integrity) and **Export package** to download its files.
+3. **Review and simulate…** opens a confirmation dialog that shows exactly
+   what the server re-checks: the video version and checksum, the demo
+   channel (MOCK ACCOUNT — NOT CONNECTED), the scheduled time in the owner
+   zone, the live approval status, package verification, the post-text
+   version and disclosure, and the frozen affiliate link. If a check would
+   fail, the dialog says so and recording is disabled.
+4. Tick **I completed the simulated posting step for this DEMO channel**
+   (required; the server refuses `confirmed` other than `true`), optionally
+   add demo notes (plain text, ≤ 500 characters, no links), then **Record
+   simulated outcome**.
+5. The result reads **SIMULATED — NOT ACTUALLY PUBLISHED** with the demo
+   channel, the synthetic `DEMO-SIM-…` reference, the time and the notes.
+   The `simulated` event is the single completion record; its details hold
+   the owner confirmation, the notes and "synthetic demo evidence; not
+   proof of a post".
+
+**Failure and retry.** A demo switch in the dialog makes the mock step fail
+(HTTP 502 `simulation-failed`): the transaction rolls back, nothing is
+recorded, the package stays exported, and the owner can retry. A lost
+response keeps its request ID, so a retry can only replay the recorded
+outcome; the page also reloads the package and shows what was saved. A
+second completion, a stale revision or a package that needs attention is
+refused (409). Failed attempts aren't persisted in B2 (the event kinds
+don't include one); a `simulation_failed` event would need a new
+migration (proposed for DV-007B3).
+
+**Dashboard.** Counts for Ready to prepare, Packages prepared, Exported,
+Simulated and Needs Attention; one queue per status (with the demo
+channel and any attention reason); and Recent activity (last 20 events).
+
+**Read-only readiness.** The package view uses the same rule as the locked
+checks (`attentionReasonFor`) to show whether the next export, simulation
+or check would flag the package — without recording anything.
 
 ## Safety checks
 
@@ -174,8 +214,11 @@ November 2026).
 
 ## Next
 
-- **DV-007B2:** manual export and truthful manual confirmation with
-  evidence (post URL), including recording a real post that exists after
-  an approval was withdrawn, flagged for corrective action.
-- **DV-007B3:** publication history, retraction and package rebuilding
-  after a restore.
+- **DV-007B3:** publication history views, persisted failed attempts
+  (`simulation_failed`, needs a migration), retraction and package
+  rebuilding after a restore.
+- **Later, separately authorized:** manual confirmation of a real post
+  with genuine evidence (post URL) as a different record type for a
+  non-mock channel, including recording a post that exists after an
+  approval was withdrawn (flagged for corrective action). Mock records can
+  never be converted into it.

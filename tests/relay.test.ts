@@ -25,8 +25,13 @@ import {
   RELAY_PLATFORMS,
   SIMULATED_LABEL,
   SIMULATION_REF,
+  checkDemoNotes,
 } from "@/lib/relay/types"
-import { MockPublishingAdapter, adapterFor } from "@/server/relay/adapter"
+import {
+  MockPublishingAdapter,
+  PublishFailure,
+  adapterFor,
+} from "@/server/relay/adapter"
 import { relayMode } from "@/server/relay/demo"
 import {
   PackageError,
@@ -80,7 +85,7 @@ describe("demo channels", () => {
 
   it("never has a real 'published' status", () => {
     expect(PUBLICATION_STATUSES).not.toContain("published")
-    expect(SIMULATED_LABEL).toBe("Simulated — Not Actually Published")
+    expect(SIMULATED_LABEL).toBe("SIMULATED — NOT ACTUALLY PUBLISHED")
   })
 })
 
@@ -116,6 +121,23 @@ describe("mock publishing adapter", () => {
     expect(result.label).toBe(SIMULATED_LABEL)
     expect(result.reference).toMatch(SIMULATION_REF)
     expect(result.reference).not.toMatch(/https?:|youtube|youtu\.be/i)
+    for (const s of spies) expect(s).not.toHaveBeenCalled()
+  })
+
+  it("can be told to fail a demo attempt, still without any network access", async () => {
+    const channel = channelById("demo-tiktok")!
+    await expect(
+      adapterFor(channel).publish(
+        {
+          publicationId: "00000000-0000-4000-8000-000000000000",
+          platform: "tiktok",
+          channel,
+          manifestSha256: "0".repeat(64),
+          files: { video: "", postText: "", manifest: "" },
+        },
+        { demoFailure: true },
+      ),
+    ).rejects.toBeInstanceOf(PublishFailure)
     for (const s of spies) expect(s).not.toHaveBeenCalled()
   })
 
@@ -235,6 +257,24 @@ describe("post text", () => {
     expect(LINK_PLACEMENT.instagram_reels.verified).toBe(false)
     for (const p of RELAY_PLATFORMS)
       expect(LINK_PLACEMENT[p].text).not.toMatch(/https?:/)
+  })
+})
+
+describe("demo notes", () => {
+  it("are optional plain text without links, at most 500 characters", () => {
+    expect(checkDemoNotes(undefined)).toEqual({ ok: true, notes: "" })
+    expect(
+      checkDemoNotes("  Posted to the demo channel.\r\nLooks fine. "),
+    ).toEqual({
+      ok: true,
+      notes: "Posted to the demo channel.\nLooks fine.",
+    })
+    expect(checkDemoNotes(42).ok).toBe(false)
+    expect(checkDemoNotes("x".repeat(501)).ok).toBe(false)
+    expect(checkDemoNotes("bell\u0007").ok).toBe(false)
+    expect(checkDemoNotes("see https://www.tiktok.com/@me/video/1").ok).toBe(
+      false,
+    )
   })
 })
 

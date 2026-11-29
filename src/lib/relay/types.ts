@@ -3,7 +3,7 @@
  *
  * DV-007B1 is mock-first: every channel is a simulated demo channel, no
  * social network is ever contacted, and nothing is ever "published". A
- * simulated result is always labelled "Simulated — Not Actually Published"
+ * simulated result is always labelled "SIMULATED — NOT ACTUALLY PUBLISHED"
  * and can never become a real publication by changing a label or a flag:
  * real channels need a later migration and an explicit connection flow.
  */
@@ -44,7 +44,7 @@ export interface ChannelAccount {
 }
 
 export const MOCK_ACCOUNT_LABEL = "MOCK ACCOUNT — NOT CONNECTED"
-export const SIMULATED_LABEL = "Simulated — Not Actually Published"
+export const SIMULATED_LABEL = "SIMULATED — NOT ACTUALLY PUBLISHED"
 
 /** Stored publication status. There is deliberately no "published". */
 export const PUBLICATION_STATUSES = [
@@ -167,3 +167,29 @@ export interface PublicationRecord {
 /** Synthetic simulation reference: never resembles a platform post id. */
 export const SIMULATION_REF =
   /^DEMO-SIM-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** Optional owner notes on a simulated completion (DEMO evidence only). */
+export const DEMO_NOTES_MAX = 500
+
+/**
+ * Validates owner notes for a simulated completion: plain text, at most
+ * 500 characters. Notes are synthetic demo evidence, never proof of a post.
+ */
+export function checkDemoNotes(
+  raw: unknown,
+): { ok: true; notes: string } | { ok: false; problem: string } {
+  if (raw === undefined || raw === null) return { ok: true, notes: "" }
+  if (typeof raw !== "string")
+    return { ok: false, problem: "Notes must be text." }
+  const notes = raw.replace(/\r\n?/g, "\n").trim()
+  if ([...notes].length > DEMO_NOTES_MAX)
+    return { ok: false, problem: `Keep notes to ${DEMO_NOTES_MAX} characters.` }
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(notes))
+    return { ok: false, problem: "Remove control characters from the notes." }
+  if (/\bhttps?:\/\//i.test(notes))
+    return {
+      ok: false,
+      problem: "Demo notes can't contain links: a simulation has no post URL.",
+    }
+  return { ok: true, notes }
+}

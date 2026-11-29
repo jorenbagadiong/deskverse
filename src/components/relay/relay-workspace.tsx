@@ -3,14 +3,19 @@
 import { useState } from "react"
 
 import { PLATFORM_LABEL, formatTicketNumber } from "@/lib/tickets/types"
-import type { ChannelAccount, PublicationRecord } from "@/lib/relay/types"
-import { PUBLICATION_STATUS_LABEL } from "@/lib/relay/types"
+import type {
+  ChannelAccount,
+  PublicationEvent,
+  PublicationRecord,
+  RelayPlatform,
+} from "@/lib/relay/types"
+import { ATTENTION_LABEL, PUBLICATION_STATUS_LABEL } from "@/lib/relay/types"
 import type { ScheduleRecord } from "@/lib/tempo/types"
 import { SCHEDULE_STATE_LABEL } from "@/lib/tempo/types"
 import { errorText, formatInZone } from "@/lib/tempo/ui"
 
 import { ErrorNote, panel, useQuery } from "../schedule/shared"
-import { RelayPackage } from "./relay-package"
+import { EVENT_LABEL, RelayPackage } from "./relay-package"
 import { RelayPrepare } from "./relay-prepare"
 
 export interface Overview {
@@ -24,7 +29,41 @@ export interface Overview {
     openPublicationId: string | null
   }[]
   publications: PublicationRecord[]
+  counts: Record<PublicationRecord["status"], number>
+  activity: (PublicationEvent & {
+    publicationId: string
+    platform: RelayPlatform
+    channelId: string
+    productName: string
+  })[]
 }
+
+const QUEUES: {
+  status: PublicationRecord["status"]
+  title: string
+  empty: string
+}[] = [
+  {
+    status: "needs_attention",
+    title: "Needs Attention",
+    empty: "Nothing needs attention.",
+  },
+  {
+    status: "prepared",
+    title: "Packages prepared",
+    empty: "No prepared packages.",
+  },
+  {
+    status: "exported",
+    title: "Exported",
+    empty: "No exported packages waiting for a simulation.",
+  },
+  {
+    status: "simulated",
+    title: "Simulated",
+    empty: "No simulated outcomes yet.",
+  },
+]
 
 export const STATUS_TONE: Record<PublicationRecord["status"], string> = {
   prepared: "border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-100",
@@ -138,6 +177,31 @@ export function RelayWorkspace() {
         </ul>
       </section>
 
+      <section aria-label="Relay summary">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {[
+            [
+              "Ready to prepare",
+              data.candidates.filter((c) => !c.openPublicationId).length,
+            ],
+            ["Packages prepared", data.counts.prepared],
+            ["Exported", data.counts.exported],
+            ["Simulated", data.counts.simulated],
+            ["Needs Attention", data.counts.needs_attention],
+          ].map(([label, n]) => (
+            <li
+              key={label}
+              className="rounded-lg border bg-card p-3 text-card-foreground"
+            >
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="text-title" aria-label={`${label}: ${n}`}>
+                {n}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
         <div className="grid min-w-0 content-start gap-6">
           <section aria-labelledby="ready-title" className={panel}>
@@ -187,35 +251,79 @@ export function RelayWorkspace() {
             )}
           </section>
 
-          <section aria-labelledby="history-title" className={panel}>
-            <h2 id="history-title" className="text-title">
-              Packages and history ({data.publications.length})
-            </h2>
-            {data.publications.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No packages yet.</p>
+          {QUEUES.map((q) => {
+            const items = data.publications.filter((p) => p.status === q.status)
+            return (
+              <section key={q.status} aria-label={q.title} className={panel}>
+                <h2 className="text-title">
+                  {q.title} ({data.counts[q.status]})
+                </h2>
+                {items.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{q.empty}</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {items.map((p) => {
+                      const channel = data.channels.find(
+                        (c) => c.id === p.channelId,
+                      )
+                      return (
+                        <li key={p.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCandidate(null)
+                              setPublication(p.id)
+                            }}
+                            aria-label={`DEMO package: ${p.display?.productName ?? "video"}, ${channel?.displayName ?? p.channelId}, ${PUBLICATION_STATUS_LABEL[p.status]}`}
+                            className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
+                          >
+                            <DemoBadge />
+                            <span className="min-w-0 flex-1 truncate font-medium">
+                              {p.display?.productName ?? "Video"} ·{" "}
+                              {channel?.displayName ??
+                                PLATFORM_LABEL[p.platform]}
+                            </span>
+                            <StatusBadge status={p.status} />
+                            {p.attentionReason && (
+                              <span className="basis-full text-destructive">
+                                {ATTENTION_LABEL[p.attentionReason]}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )
+          })}
+
+          <section aria-label="Recent activity" className={panel}>
+            <h2 className="text-title">Recent activity</h2>
+            {data.activity.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No Relay activity yet.
+              </p>
             ) : (
-              <ul className="space-y-1">
-                {data.publications.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCandidate(null)
-                        setPublication(p.id)
-                      }}
-                      aria-label={`DEMO package: ${p.display?.productName ?? "video"}, ${PLATFORM_LABEL[p.platform]}, ${PUBLICATION_STATUS_LABEL[p.status]}`}
-                      className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <DemoBadge />
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {p.display?.productName ?? "Video"} ·{" "}
-                        {PLATFORM_LABEL[p.platform]}
-                      </span>
-                      <StatusBadge status={p.status} />
-                    </button>
+              <ol className="space-y-1 text-xs">
+                {data.activity.map((e) => (
+                  <li key={e.id} className="rounded border px-2 py-1">
+                    <span className="font-medium">{e.productName}</span> ·{" "}
+                    {data.channels.find((c) => c.id === e.channelId)
+                      ?.displayName ?? e.channelId}{" "}
+                    · {EVENT_LABEL[e.kind]}
+                    {e.reason ? ` — ${ATTENTION_LABEL[e.reason]}` : ""}
+                    <span className="block text-muted-foreground">
+                      {new Date(e.createdAt)
+                        .toISOString()
+                        .replace("T", " ")
+                        .slice(0, 19)}{" "}
+                      UTC · DEMO
+                    </span>
                   </li>
                 ))}
-              </ul>
+              </ol>
             )}
           </section>
         </div>
@@ -239,6 +347,7 @@ export function RelayWorkspace() {
                 id={publication}
                 demo={data.mode.demo && data.installed}
                 simulatedLabel={data.labels.simulated}
+                mockLabel={data.labels.mock}
                 refresh={refresh}
                 onChanged={changed}
                 onClose={() => setPublication(null)}

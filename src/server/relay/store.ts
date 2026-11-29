@@ -14,6 +14,7 @@ import {
 import {
   MOCK_ACCOUNT_LABEL,
   SIMULATED_LABEL,
+  checkDemoNotes,
   isRelayPlatform,
   type AttentionReason,
   type PostTextRecord,
@@ -30,7 +31,7 @@ import {
 } from "@/server/orchestrator/canonical"
 import { transaction } from "@/server/orchestrator/store"
 import { ticketRenderStorage } from "@/server/pixel/store"
-import { adapterFor } from "@/server/relay/adapter"
+import { PublishFailure, adapterFor } from "@/server/relay/adapter"
 import { relayMode } from "@/server/relay/demo"
 import {
   PackageError,
@@ -228,16 +229,27 @@ export async function relayOverview(db: Queryable, options: RelayOptions = {}) {
   const open = installed
     ? (
         await db.query(
-          "SELECT schedule_id, id FROM relay_publications WHERE status IN ('prepared', 'exported')",
+          "SELECT schedule_id, id, status FROM relay_publications WHERE status IN ('prepared', 'exported', 'simulated')",
         )
       ).rows
     : []
-  const openBySchedule = new Map(open.map((r) => [r.schedule_id, r.id]))
-  const candidates = items.map((s) => ({
-    schedule: s,
-    channelId: DEMO_CHANNELS.find((c) => c.provider === s.platform)?.id ?? null,
-    openPublicationId: openBySchedule.get(s.id) ?? null,
-  }))
+  const openBySchedule = new Map(
+    open
+      .filter((r) => r.status !== "simulated")
+      .map((r) => [r.schedule_id, r.id]),
+  )
+  // A schedule with a simulated outcome is complete: one simulation per schedule.
+  const done = new Set(
+    open.filter((r) => r.status === "simulated").map((r) => r.schedule_id),
+  )
+  const candidates = items
+    .filter((s) => !done.has(s.id))
+    .map((s) => ({
+      schedule: s,
+      channelId:
+        DEMO_CHANNELS.find((c) => c.provider === s.platform)?.id ?? null,
+      openPublicationId: openBySchedule.get(s.id) ?? null,
+    }))
   const publications = installed
     ? (
         await db.query(
@@ -245,6 +257,39 @@ export async function relayOverview(db: Queryable, options: RelayOptions = {}) {
         )
       ).rows.map(publicationOf)
     : []
+  const counts = { prepared: 0, exported: 0, simulated: 0, needs_attention: 0 }
+  const activity: (PublicationEvent & {
+    publicationId: string
+    platform: RelayPlatform
+    channelId: string
+    productName: string
+  })[] = []
+  if (installed) {
+    for (const r of (
+      await db.query(
+        "SELECT status, count(*)::int AS n FROM relay_publications GROUP BY status",
+      )
+    ).rows)
+      counts[r.status as keyof typeof counts] = r.n
+    for (const r of (
+      await db.query(
+        `SELECT e.*, p.platform, p.channel_id, snap.data->'product'->>'name' AS product_name
+           FROM relay_publication_events e
+           JOIN relay_publications p ON p.id = e.publication_id
+           JOIN pixel_deliverables d ON d.id = p.deliverable_id
+           JOIN pixel_render_jobs j ON j.id = d.render_job_id
+           JOIN run_product_snapshots snap ON snap.id = j.snapshot_id
+          ORDER BY e.created_at DESC, e.revision DESC LIMIT 20`,
+      )
+    ).rows)
+      activity.push({
+        ...eventOf(r),
+        publicationId: r.publication_id,
+        platform: r.platform,
+        channelId: r.channel_id,
+        productName: r.product_name,
+      })
+  }
   return {
     mode,
     installed,
@@ -252,6 +297,8 @@ export async function relayOverview(db: Queryable, options: RelayOptions = {}) {
     channels: DEMO_CHANNELS,
     candidates,
     publications,
+    counts,
+    activity,
   }
 }
 
@@ -323,7 +370,8 @@ export async function publicationDetail(
 ) {
   uuid(id, "publicationId")
   await requireInstalled(db)
-  const record = publicationOf(await publicationRow(db, id))
+  const raw = await publicationRow(db, id)
+  const record = publicationOf(raw)
   const postText = postTextOf(
     (
       await db.query("SELECT * FROM relay_post_texts WHERE id = $1", [
@@ -332,8 +380,42 @@ export async function publicationDetail(
     ).rows[0],
   )
   const check = await verifyPackage(dataRoot, id, record.packageSha256)
+  // Read-only readiness (B2): the same rule the locked gate applies, so the
+  // confirmation dialog shows exactly what an export or simulation would
+  // check. Nothing is recorded here.
+  const s = (
+    await db.query("SELECT * FROM tempo_schedules WHERE id = $1", [
+      record.scheduleId,
+    ])
+  ).rows[0]
+  const live = await approvalEligibility(db, record.deliverableId, dataRoot)
+  const open = record.status === "prepared" || record.status === "exported"
+  const wouldFlag = open ? attentionReasonFor(s, live, raw) : null
+  const textOk = await postTextIntact(db, raw)
+  const readiness = {
+    approval: {
+      eligible: live.eligibility.eligible,
+      current: live.decision?.id === record.decisionId,
+      kind: live.decision?.kind ?? null,
+      requiredOwnerActions: live.eligibility.requiredOwnerActions,
+    },
+    schedule: {
+      status: s.status as string,
+      revision: s.revision as number,
+      pinnedRevision: record.scheduleRevision,
+      invalidationReason: (s.invalidation_reason as string) ?? null,
+      scheduledAt: (s.scheduled_at as Date).toISOString(),
+      ownerTimeZone: s.owner_time_zone as string,
+    },
+    postTextIntact: textOk,
+    wouldFlag:
+      wouldFlag ??
+      (open && (!textOk || !check.ok) ? ("package_mismatch" as const) : null),
+    valid: open && !wouldFlag && textOk && check.ok,
+  }
   return {
     publication: record,
+    readiness,
     postText,
     channel: channelById(record.channelId),
     placement: LINK_PLACEMENT[record.platform],
@@ -578,6 +660,17 @@ export async function preparePublication(
           "already-prepared",
           "This schedule already has an open package.",
         )
+      const completed = (
+        await c.query(
+          "SELECT id FROM relay_publications WHERE schedule_id = $1 AND status = 'simulated'",
+          [scheduleId],
+        )
+      ).rows[0]
+      if (completed)
+        conflict(
+          "already-simulated",
+          "This schedule already has a simulated outcome; a schedule is simulated only once.",
+        )
       const { d, file } = await deliverableFile(c, s.deliverable_id, dataRoot)
       if (!file) conflict("media-missing", "The approved MP4 is missing.")
       const affiliateUrl = live.candidate.snapshot.product.affiliateUrl
@@ -753,26 +846,55 @@ async function gate(
     )
   if (pub.status === "simulated")
     conflict("already-simulated", "This package was already simulated.")
-  const reason: AttentionReason | null =
-    s.status === "cancelled"
-      ? "schedule_cancelled"
-      : s.status === "superseded"
-        ? "schedule_superseded"
-        : s.invalidated_at
-          ? "schedule_invalidated"
-          : s.revision !== pub.schedule_revision
-            ? "schedule_changed"
-            : live.eligibility.reasons.includes("media_integrity")
-              ? "media_mismatch"
-              : !live.eligibility.eligible
-                ? "not_eligible"
-                : live.decision?.id !== pub.decision_id
-                  ? "approval_changed"
-                  : null
+  const reason = attentionReasonFor(s, live, pub)
   if (reason) return { ok: false, pub, reason }
+  if (!(await postTextIntact(c, pub)))
+    return { ok: false, pub, reason: "package_mismatch" }
   const check = await verifyPackage(dataRoot, id, pub.package_sha256)
   if (!check.ok) return { ok: false, pub, reason: "package_mismatch" }
   return { ok: true, pub }
+}
+
+type Live = Awaited<ReturnType<typeof approvalEligibility>>
+
+/**
+ * The one rule that decides whether an open package is still valid,
+ * shared by the locked gate (writes) and the read-only readiness summary.
+ */
+function attentionReasonFor(
+  s: Record<string, unknown>,
+  live: Live,
+  pub: Record<string, unknown>,
+): AttentionReason | null {
+  if (s.status === "cancelled") return "schedule_cancelled"
+  if (s.status === "superseded") return "schedule_superseded"
+  if (s.invalidated_at) return "schedule_invalidated"
+  if (s.revision !== pub.schedule_revision) return "schedule_changed"
+  if (live.eligibility.reasons.includes("media_integrity"))
+    return "media_mismatch"
+  if (!live.eligibility.eligible) return "not_eligible"
+  if (live.decision?.id !== pub.decision_id) return "approval_changed"
+  return null
+}
+
+/** The pinned post-text version still matches and still passes validation. */
+async function postTextIntact(db: Queryable, pub: Record<string, unknown>) {
+  const text = (
+    await db.query(
+      "SELECT body, checksum FROM relay_post_texts WHERE id = $1",
+      [pub.post_text_id],
+    )
+  ).rows[0]
+  return (
+    !!text &&
+    text.checksum === pub.post_text_checksum &&
+    sha256(text.body) === text.checksum &&
+    checkPostText(
+      text.body,
+      pub.platform as RelayPlatform,
+      pub.affiliate_url as string,
+    ).ok
+  )
 }
 
 async function markAttention(
@@ -819,10 +941,36 @@ async function act(
   dataRoot: string,
   op: "export" | "simulate",
 ) {
-  const b = fields(value, ["requestId", "publicationId", "expectedRevision"])
+  const b = fields(
+    value,
+    op === "export"
+      ? ["requestId", "publicationId", "expectedRevision"]
+      : [
+          "requestId",
+          "publicationId",
+          "expectedRevision",
+          "confirmed",
+          "notes",
+          "demoFailure",
+        ],
+  )
   const requestId = uuid(b.requestId, "requestId")
   const id = uuid(b.publicationId, "publicationId")
   const expected = revisionOf(b.expectedRevision, "expectedRevision")
+  let notes = ""
+  if (op === "simulate") {
+    // The owner explicitly confirms the simulated posting step (B2).
+    if (b.confirmed !== true)
+      throw invalid(
+        [{ path: "confirmed", message: "Confirm the simulated posting step." }],
+        "Confirm that you completed the simulated posting step before recording it.",
+      )
+    const n = checkDemoNotes(b.notes)
+    if (!n.ok) throw invalid([{ path: "notes", message: n.problem }], n.problem)
+    notes = n.notes
+    if (b.demoFailure !== undefined && typeof b.demoFailure !== "boolean")
+      throw invalid([], "demoFailure must be true or false.")
+  }
   const outcome = await transaction(pool, async (c) => {
     await advisory(c, `relay-request:${requestId}`)
     const hash = sha256(canonicalJson({ op, b }))
@@ -874,17 +1022,20 @@ async function act(
         "Only a demo package on a mock channel can be simulated.",
       )
     const dir = path.join(packagesRoot(dataRoot), id)
-    const result = await adapterFor(channel!).publish({
-      publicationId: id,
-      platform: pub.platform as RelayPlatform,
-      channel: channel!,
-      manifestSha256: pub.package_sha256 as string,
-      files: {
-        video: path.join(dir, "video.mp4"),
-        postText: path.join(dir, "post.txt"),
-        manifest: path.join(dir, "manifest.json"),
+    const result = await adapterFor(channel!).publish(
+      {
+        publicationId: id,
+        platform: pub.platform as RelayPlatform,
+        channel: channel!,
+        manifestSha256: pub.package_sha256 as string,
+        files: {
+          video: path.join(dir, "video.mp4"),
+          postText: path.join(dir, "post.txt"),
+          manifest: path.join(dir, "manifest.json"),
+        },
       },
-    })
+      { demoFailure: b.demoFailure === true },
+    )
     await c.query(
       "UPDATE relay_publications SET status = 'simulated', simulation_ref = $2, revision = $3 WHERE id = $1",
       [id, result.reference, revision],
@@ -897,7 +1048,13 @@ async function act(
           id,
           revision,
           result.reference,
-          { label: SIMULATED_LABEL, adapter: "mock" },
+          {
+            label: SIMULATED_LABEL,
+            adapter: "mock",
+            confirmedBy: "owner",
+            evidence: "synthetic demo evidence; not proof of a post",
+            ...(notes ? { notes } : {}),
+          },
           requestId,
           hash,
         ],
@@ -917,6 +1074,30 @@ async function act(
   return outcome.result
 }
 
+/**
+ * act(), with a failed publish step reported as a safe-to-retry error:
+ * the transaction rolled back, so nothing was recorded and the package is
+ * still exported.
+ */
+async function actReportingFailure(
+  pool: pg.Pool,
+  value: unknown,
+  dataRoot: string,
+  op: "export" | "simulate",
+) {
+  try {
+    return await act(pool, value, dataRoot, op)
+  } catch (error) {
+    if (error instanceof PublishFailure)
+      throw new HttpError(
+        502,
+        "simulation-failed",
+        `${error.message} The package is still exported; you can retry.`,
+      )
+    throw error
+  }
+}
+
 /** Records an export (files downloaded or opened locally). Never publication. */
 export async function exportPublication(
   pool: pg.Pool,
@@ -929,7 +1110,11 @@ export async function exportPublication(
   return act(pool, value, dataRoot, "export")
 }
 
-/** Runs the mock adapter: "Simulated — Not Actually Published". Demo only. */
+/**
+ * Records an owner-confirmed simulated posting step through the mock
+ * adapter: "SIMULATED — NOT ACTUALLY PUBLISHED". The simulated event is the
+ * single completion record. Demo only.
+ */
 export async function simulatePublication(
   pool: pg.Pool,
   value: unknown,
@@ -938,7 +1123,7 @@ export async function simulatePublication(
 ) {
   requireWrite(options.env)
   await requireInstalled(pool)
-  return act(pool, value, dataRoot, "simulate")
+  return actReportingFailure(pool, value, dataRoot, "simulate")
 }
 
 /**

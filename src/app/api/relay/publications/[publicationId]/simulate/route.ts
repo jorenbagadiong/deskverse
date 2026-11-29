@@ -10,10 +10,14 @@ import {
 } from "@/server/tickets/http"
 
 /**
- * POST /api/relay/publications/:id/simulate { requestId, expectedRevision }
- * → { publication, event, replayed }. Runs the mock adapter: "Simulated — Not Actually Published". Demo channels only.
- * Re-verifies schedule, approval, MP4 and package first; a failed check is
- * recorded permanently as Needs Attention (409). Relay demo mode only.
+ * POST /api/relay/publications/:id/simulate { requestId, expectedRevision,
+ *   confirmed: true, notes?, demoFailure? } → { publication, event, replayed }.
+ * Records an owner-confirmed simulated posting step through the mock
+ * adapter: "SIMULATED — NOT ACTUALLY PUBLISHED" (the simulated event is the
+ * only completion record). Re-verifies approval, Vera, MP4, schedule, post
+ * text and package first; a failed check is recorded permanently as Needs
+ * Attention (409). demoFailure makes the mock step fail (502, nothing
+ * recorded, safe retry). Relay demo mode only.
  */
 export async function POST(
   request: Request,

@@ -2,7 +2,7 @@
 
 **Version 1.1:** Affiliate Ticket architecture (approved 2026-11-21)
 **Environment:** your own computer, Windows 11 + WSL2 Ubuntu
-**Current milestone:** DV-007B, Relay publishing (DV-007B1 mock-first foundation implemented, awaiting review). DV-007A Tempo scheduling is complete.
+**Current milestone:** DV-007B, Relay publishing (DV-007B1 committed; DV-007B2 mock publishing workflow implemented, awaiting review). DV-007A Tempo scheduling is complete.
 
 ## 1. Vision
 
@@ -184,8 +184,11 @@ products are processing, blocked or under revision.
   _Status:_ in progress. DV-007B1 (mock-first foundation: migration
   `0010_relay_publications`, three simulated demo channels, verified export
   packages, owner-reviewed post text, the `/relay` page and an isolated demo
-  server) is implemented and awaiting review; the owner database stays at 0009. DV-007B2 (manual export and confirmation) and DV-007B3 (history and
-  recovery) follow. See [Relay publishing](relay-publishing.md).
+  server) is committed. DV-007B2 (owner-confirmed mock publishing with a
+  review dialog, failure and retry handling, and the Relay dashboard) is
+  implemented and awaiting review. The owner database stays at 0009.
+  DV-007B3 (history and recovery) follows. See
+  [Relay publishing](relay-publishing.md).
 
 _Acceptance:_ publication status accurately distinguishes Scheduled,
 Publishing, Published and Failed.

@@ -40,12 +40,33 @@ export type PublishOutcome = {
   label: typeof SIMULATED_LABEL
 }
 
+/** Options for one publish step. */
+export interface PublishOptions {
+  /**
+   * Mock adapter only: make this simulated posting attempt fail, so the
+   * demo can show failure feedback and a safe retry. Real adapters ignore
+   * it (their failures are real).
+   */
+  demoFailure?: boolean
+}
+
+/** A publish step that failed; nothing is recorded and a retry is safe. */
+export class PublishFailure extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "PublishFailure"
+  }
+}
+
 export interface PublishingAdapter {
   readonly mode: ConnectionMode
   readonly provider: RelayPlatform
   /** Whether this adapter can run its publish step at all. */
   readonly canPublish: boolean
-  publish(pkg: VerifiedPackage): Promise<PublishOutcome>
+  publish(
+    pkg: VerifiedPackage,
+    options?: PublishOptions,
+  ): Promise<PublishOutcome>
 }
 
 export class MockPublishingAdapter implements PublishingAdapter {
@@ -53,9 +74,16 @@ export class MockPublishingAdapter implements PublishingAdapter {
   readonly canPublish = true
   constructor(readonly provider: RelayPlatform) {}
 
-  async publish(pkg: VerifiedPackage): Promise<PublishOutcome> {
+  async publish(
+    pkg: VerifiedPackage,
+    options: PublishOptions = {},
+  ): Promise<PublishOutcome> {
     if (pkg.channel.connectionMode !== "mock" || pkg.platform !== this.provider)
       throw new Error("The mock adapter only simulates its own demo channel.")
+    if (options.demoFailure)
+      throw new PublishFailure(
+        "The simulated posting step failed (demo failure). Nothing was recorded.",
+      )
     return {
       kind: "simulated",
       reference: `DEMO-SIM-${randomUUID()}`,

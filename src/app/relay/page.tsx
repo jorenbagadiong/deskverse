@@ -12,7 +12,7 @@ export default function RelayPage() {
         <p className="text-muted-foreground">
           Prepare verified export packages for scheduled, approved videos.
           Channels are simulated demo channels: nothing is ever published, and a
-          simulation is always labelled Simulated — Not Actually Published.
+          simulation is always labelled SIMULATED — NOT ACTUALLY PUBLISHED.
         </p>
       </header>
       <RelayWorkspace />

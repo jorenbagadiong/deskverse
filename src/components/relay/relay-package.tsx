@@ -13,11 +13,13 @@ import { ATTENTION_LABEL, PUBLICATION_STATUS_LABEL } from "@/lib/relay/types"
 import { PLATFORM_LABEL } from "@/lib/tickets/types"
 import { errorText, formatInZone, RequestIds } from "@/lib/tempo/ui"
 
-import { api, Confirm, ErrorNote, useQuery } from "../schedule/shared"
+import { api, ErrorNote, useQuery } from "../schedule/shared"
+import { SimulateDialog, type Readiness } from "./relay-simulate-dialog"
 import { DemoBadge, StatusBadge } from "./relay-workspace"
 
 interface Detail {
   publication: PublicationRecord
+  readiness: Readiness
   postText: PostTextRecord
   channel: ChannelAccount | null
   placement: { text: string; verified: boolean }
@@ -26,10 +28,10 @@ interface Detail {
   history: PublicationEvent[]
 }
 
-const EVENT_LABEL: Record<PublicationEvent["kind"], string> = {
+export const EVENT_LABEL: Record<PublicationEvent["kind"], string> = {
   prepared: "Package prepared and verified",
   exported: "Exported (downloaded locally) — not published",
-  simulated: "Simulated — Not Actually Published",
+  simulated: "SIMULATED — NOT ACTUALLY PUBLISHED",
   needs_attention: "Needs Attention",
 }
 
@@ -43,6 +45,7 @@ export function RelayPackage({
   id,
   demo,
   simulatedLabel,
+  mockLabel,
   refresh,
   onChanged,
   onClose,
@@ -50,6 +53,7 @@ export function RelayPackage({
   id: string
   demo: boolean
   simulatedLabel: string
+  mockLabel: string
   refresh: number
   onChanged: (message: string) => void
   onClose: () => void
@@ -58,6 +62,7 @@ export function RelayPackage({
   const heading = useRef<HTMLHeadingElement>(null)
   const detail = useQuery<Detail>(`/api/relay/publications/${id}`, refresh)
   const [error, setError] = useState("")
+  const [failure, setFailure] = useState("")
   const [busy, setBusy] = useState(false)
   const ids = useRef(new RequestIds())
   const focused = useRef("")
@@ -73,6 +78,7 @@ export function RelayPackage({
   if (!detail.data) return <p role="status">Loading package…</p>
   const {
     publication: p,
+    readiness,
     postText,
     channel,
     placement,
@@ -82,12 +88,25 @@ export function RelayPackage({
   const fileUrl = (name: string, download = false) =>
     `/api/relay/publications/${p.id}/files/${name}${download ? "?download=1" : ""}`
   const open = p.status === "prepared" || p.status === "exported"
+  const simulated = history.find((e) => e.kind === "simulated")
 
-  async function act(op: "export" | "simulate") {
+  async function act(
+    op: "export" | "simulate",
+    extra: { notes?: string; demoFailure?: boolean } = {},
+  ) {
     setBusy(true)
     setError("")
+    setFailure("")
     const path = `/api/relay/publications/${p.id}/${op}`
-    const body = { expectedRevision: p.revision }
+    const body =
+      op === "export"
+        ? { expectedRevision: p.revision }
+        : {
+            expectedRevision: p.revision,
+            confirmed: true,
+            ...(extra.notes ? { notes: extra.notes } : {}),
+            ...(extra.demoFailure ? { demoFailure: true } : {}),
+          }
     try {
       await api(path, {
         body: { ...body, requestId: ids.current.for({ path, body }) },
@@ -99,9 +118,21 @@ export function RelayPackage({
           : `${simulatedLabel}. No social network was contacted.`,
       )
     } catch (err) {
-      if (!(err as { uncertain?: boolean }).uncertain) ids.current.settle()
-      setError(errorText(err))
-      onChanged("Relay refused the request.")
+      // A definite answer settles the request; an uncertain one keeps its
+      // ID, so retrying can only replay it, never record a duplicate.
+      const uncertain = (err as { uncertain?: boolean }).uncertain
+      if (!uncertain) ids.current.settle()
+      if ((err as { code?: string }).code === "simulation-failed") {
+        setFailure(errorText(err))
+        onChanged("The simulated posting step failed. Nothing was recorded.")
+      } else {
+        setError(errorText(err))
+        onChanged(
+          uncertain
+            ? "The connection was interrupted."
+            : "Relay refused the request.",
+        )
+      }
     } finally {
       setBusy(false)
     }
@@ -142,13 +173,32 @@ export function RelayPackage({
         <StatusBadge status={p.status} />
       </div>
       {p.status === "simulated" && (
-        <p
+        <div
           role="status"
-          className="rounded-md border border-violet-500/50 bg-violet-500/10 p-2 text-sm font-medium"
+          className="space-y-1 rounded-md border border-violet-500/50 bg-violet-500/10 p-3 text-sm"
         >
-          {simulatedLabel}. Reference {p.simulationRef} is a synthetic demo
-          reference, not a post.
-        </p>
+          <p className="font-semibold tracking-wide">{simulatedLabel}</p>
+          <p>
+            {channel?.displayName ?? p.channelId} ({mockLabel}). Reference{" "}
+            <span className="font-mono text-xs break-all">
+              {p.simulationRef}
+            </span>{" "}
+            is a synthetic demo reference, not a post or a URL.
+          </p>
+          {simulated && (
+            <p className="text-xs text-muted-foreground">
+              Recorded{" "}
+              {formatInZone(
+                simulated.createdAt,
+                readiness.schedule.ownerTimeZone,
+              )}{" "}
+              ({readiness.schedule.ownerTimeZone}) after your confirmation.
+              {typeof simulated.details.notes === "string"
+                ? ` Demo notes: “${simulated.details.notes}”`
+                : ""}
+            </p>
+          )}
+        </div>
       )}
       {p.status === "needs_attention" && p.attentionReason && (
         <p
@@ -182,7 +232,8 @@ export function RelayPackage({
         <dd>{PLATFORM_LABEL[p.platform]}</dd>
         <dt className="text-muted-foreground">Scheduled</dt>
         <dd>
-          {formatInZone(p.scheduledAt, "UTC")} UTC (schedule revision{" "}
+          {formatInZone(p.scheduledAt, readiness.schedule.ownerTimeZone)} (
+          {readiness.schedule.ownerTimeZone}, schedule revision{" "}
           {p.scheduleRevision})
         </dd>
         <dt className="text-muted-foreground">Affiliate link (frozen)</dt>
@@ -195,6 +246,11 @@ export function RelayPackage({
         <dt className="text-muted-foreground">Approval</dt>
         <dd className="text-xs">
           decision {p.decisionId.slice(0, 8)} · Vera review v{p.reviewVersion}
+          {open
+            ? readiness.approval.current && readiness.approval.eligible
+              ? " · current and eligible"
+              : " · no longer current or eligible"
+            : ""}
         </dd>
         <dt className="text-muted-foreground">Integrity</dt>
         <dd className={integrity.ok ? "" : "text-destructive"}>
@@ -242,6 +298,24 @@ export function RelayPackage({
         )}
 
       {error && <ErrorNote text={error} />}
+      {failure && (
+        <div
+          role="alert"
+          className="space-y-1 rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm"
+        >
+          <p className="font-medium">Simulated posting failed</p>
+          <p>{failure}</p>
+          <p className="text-xs text-muted-foreground">
+            Use “Review and simulate…” again to retry.
+          </p>
+        </div>
+      )}
+      {open && readiness.wouldFlag && p.status !== "needs_attention" && (
+        <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm text-destructive">
+          {ATTENTION_LABEL[readiness.wouldFlag]} The next export, simulation or
+          check will mark this package Needs Attention.
+        </p>
+      )}
       {demo && open && (
         <div className="flex flex-wrap gap-2">
           {p.status === "prepared" && (
@@ -253,21 +327,16 @@ export function RelayPackage({
             </Button>
           )}
           {p.status === "exported" && (
-            <Confirm
-              trigger="Simulate publishing…"
-              title="Simulate publishing (demo)"
-              confirmLabel="Run simulation"
-              disabled={busy}
-              onConfirm={() => act("simulate")}
-              description={
-                <>
-                  <p>
-                    The mock adapter records a synthetic DEMO reference. No
-                    social network is contacted and nothing is posted.
-                  </p>
-                  <p>The result is labelled “{simulatedLabel}”.</p>
-                </>
-              }
+            <SimulateDialog
+              publication={p}
+              postText={postText}
+              channel={channel}
+              readiness={readiness}
+              integrityOk={integrity.ok}
+              mockLabel={mockLabel}
+              simulatedLabel={simulatedLabel}
+              busy={busy}
+              onSubmit={(input) => act("simulate", input)}
             />
           )}
           <Button variant="outline" onClick={check} disabled={busy}>
@@ -284,6 +353,9 @@ export function RelayPackage({
               r{e.revision} · {EVENT_LABEL[e.kind]}
               {e.reason ? ` — ${ATTENTION_LABEL[e.reason]}` : ""}
               {e.simulationRef ? ` — ${e.simulationRef}` : ""}
+              {typeof e.details.notes === "string"
+                ? ` — notes: “${e.details.notes}”`
+                : ""}
               <span className="block text-muted-foreground">
                 {new Date(e.createdAt)
                   .toISOString()

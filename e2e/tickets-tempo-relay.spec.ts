@@ -4,7 +4,12 @@ import type { APIRequestContext, Page } from "@playwright/test"
 
 import { CHECKLIST } from "../src/lib/approvals/policy"
 import { formatTicketNumber } from "../src/lib/tickets/types"
-import { expect, noHorizontalOverflow, test } from "./fixtures"
+import {
+  allowConsoleError,
+  expect,
+  noHorizontalOverflow,
+  test,
+} from "./fixtures"
 import { seeded, waitRun } from "./vera-support"
 
 /**
@@ -23,7 +28,23 @@ const checklist = Object.fromEntries(
   Object.keys(CHECKLIST).map((k) => [k, true]),
 )
 
-const video = { ticketId: "", productId: "", id: "", ref: "", scheduleId: "" }
+type Video = {
+  ticketId: string
+  productId: string
+  id: string
+  ref: string
+  scheduleId: string
+}
+const blank = (): Video => ({
+  ticketId: "",
+  productId: "",
+  id: "",
+  ref: "",
+  scheduleId: "",
+})
+const video = blank() // TikTok (B1 flow)
+const yt = blank() // YouTube Shorts (B2 confirmation, failure and retry)
+const ig = blank() // Instagram Reels (B2 Needs Attention)
 const blocked: string[] = []
 
 async function guardNetwork(page: Page) {
@@ -38,14 +59,18 @@ async function guardNetwork(page: Page) {
   )
 }
 
-async function approvedTikTok(request: APIRequestContext) {
+async function approvedVideo(
+  request: APIRequestContext,
+  target: Video,
+  platform: string,
+) {
   const t = await seeded(
     request,
-    "Relay E2E kettle",
+    `Relay E2E ${platform}`,
     3,
     "owned",
     true,
-    "tiktok",
+    platform,
   )
   const product = (
     await (await request.get(`/api/tickets/${t.id}/videos`)).json()
@@ -97,7 +122,7 @@ async function approvedTikTok(request: APIRequestContext) {
   expect(decision.status(), await decision.text()).toBe(200)
   const ticket = (await (await request.get(`/api/tickets/${t.id}`)).json())
     .ticket
-  Object.assign(video, {
+  Object.assign(target, {
     ticketId: t.id,
     productId: t.productId,
     id,
@@ -105,7 +130,11 @@ async function approvedTikTok(request: APIRequestContext) {
   })
 }
 
-async function scheduleIt(request: APIRequestContext) {
+async function scheduleIt(
+  request: APIRequestContext,
+  video: Video,
+  platform: string,
+) {
   let { settings } = await (
     await request.get("/api/schedule/preferences")
   ).json()
@@ -139,7 +168,7 @@ async function scheduleIt(request: APIRequestContext) {
       productId: video.productId,
       deliverableId: video.id,
       expectedDecisionId: live.decision.id,
-      platform: "tiktok",
+      platform,
       priority: "normal",
       localDate: slot.quotaDate,
       localTime: slot.ownerLocalTime,
@@ -155,12 +184,42 @@ const pkg = (page: Page) =>
     .locator("article")
     .filter({ has: page.getByRole("button", { name: "Close package" }) })
 
-test("prepares one real approved, scheduled TikTok video", async ({
-  request,
-}) => {
-  await approvedTikTok(request)
-  await scheduleIt(request)
+test("prepares three real approved, scheduled videos", async ({ request }) => {
+  for (const [v, platform] of [
+    [video, "tiktok"],
+    [yt, "youtube_shorts"],
+    [ig, "instagram_reels"],
+  ] as const) {
+    await approvedVideo(request, v, platform)
+    await scheduleIt(request, v, platform)
+  }
 })
+
+/** Saves the template post text and prepares a package through the API. */
+async function prepareViaApi(
+  request: APIRequestContext,
+  v: Video,
+  platform: string,
+) {
+  const c = await (
+    await request.get(`/api/relay/candidates/${v.scheduleId}`)
+  ).json()
+  const saved = await request.post("/api/relay/post-texts", {
+    data: { requestId: rid(), deliverableId: v.id, platform, body: c.template },
+  })
+  expect(saved.status(), await saved.text()).toBe(200)
+  const prepared = await request.post("/api/relay/publications", {
+    data: {
+      requestId: rid(),
+      scheduleId: v.scheduleId,
+      expectedScheduleRevision: c.schedule.revision,
+      postTextId: (await saved.json()).postText.id,
+      channelId: c.channel.id,
+    },
+  })
+  expect(prepared.status(), await prepared.text()).toBe(200)
+  return (await prepared.json()).publication as { id: string; revision: number }
+}
 
 test("shows three mock channels, prepares, previews, exports and simulates — never publishes", async ({
   page,
@@ -261,13 +320,19 @@ test("shows three mock channels, prepares, previews, exports and simulates — n
     ).status(),
   ).toBe(404)
 
-  await card.getByRole("button", { name: "Simulate publishing…" }).click()
+  await card.getByRole("button", { name: "Review and simulate…" }).click()
   const dialog = page.getByRole("alertdialog")
   await expect(dialog).toContainText("No social network is contacted")
-  await dialog.getByRole("button", { name: "Run simulation" }).click()
+  await dialog
+    .getByRole("checkbox", { name: /I completed the simulated posting step/ })
+    .check()
+  await dialog.getByRole("button", { name: "Record simulated outcome" }).click()
   await expect(
-    card.getByText(/Simulated — Not Actually Published\. Reference DEMO-SIM-/),
+    card
+      .getByRole("status")
+      .getByText("SIMULATED — NOT ACTUALLY PUBLISHED", { exact: true }),
   ).toBeVisible()
+  await expect(card.getByText(/DEMO-SIM-[0-9a-f-]{36}/).first()).toBeVisible()
   await expect(page.getByText(/^Published$/)).toHaveCount(0)
   await expect(
     page.locator(
@@ -280,16 +345,190 @@ test("shows three mock channels, prepares, previews, exports and simulates — n
   await expect(history).toContainText(
     "Exported (downloaded locally) — not published",
   )
-  await expect(history).toContainText("Simulated — Not Actually Published")
+  await expect(history).toContainText("SIMULATED — NOT ACTUALLY PUBLISHED")
 
   // A second simulation is refused.
   const detail = await (
     await request.get(`/api/relay/publications/${id}`)
   ).json()
   const again = await request.post(`/api/relay/publications/${id}/simulate`, {
-    data: { requestId: rid(), expectedRevision: detail.publication.revision },
+    data: {
+      requestId: rid(),
+      expectedRevision: detail.publication.revision,
+      confirmed: true,
+    },
   })
   expect(again.status()).toBe(409)
+  expect((await again.json()).error).toBe("already-simulated")
+  expect(blocked).toEqual([])
+})
+
+test("B2: reviews, refuses an unconfirmed simulation, survives a failed and an interrupted attempt, and records one completion", async ({
+  page,
+  request,
+}) => {
+  await guardNetwork(page)
+  allowConsoleError(page, /status of 502|ERR_FAILED|Failed to load resource/)
+  const prepared = await prepareViaApi(request, yt, "youtube_shorts")
+  await page.goto("/relay")
+  await page
+    .getByRole("region", { name: "Packages prepared" })
+    .getByRole("button")
+    .filter({ hasText: "YouTube Shorts — Demo Channel" })
+    .click()
+  const card = pkg(page)
+  await card.getByRole("button", { name: "Export package" }).click()
+  await expect(
+    card.getByText("Exported — Not Published", { exact: true }),
+  ).toBeVisible()
+
+  // The review shows what the server re-checks; recording needs the explicit tick.
+  await card.getByRole("button", { name: "Review and simulate…" }).click()
+  let dialog = page.getByRole("alertdialog")
+  await expect(dialog).toContainText("YouTube Shorts — Demo Channel")
+  await expect(dialog).toContainText("MOCK ACCOUNT — NOT CONNECTED")
+  await expect(dialog).toContainText("Current human approval — eligible")
+  await expect(dialog).toContainText("Verified: all files match the manifest")
+  await expect(dialog).toContainText("#ad — I may earn a commission")
+  await expect(dialog).toContainText("https://")
+  const record = dialog.getByRole("button", {
+    name: "Record simulated outcome",
+  })
+  await expect(record).toBeDisabled()
+  await dialog
+    .getByLabel("Demo notes (optional)")
+    .fill("see https://youtube.com/shorts/x")
+  await dialog
+    .getByRole("checkbox", { name: /I completed the simulated posting step/ })
+    .check()
+  await expect(dialog.getByText(/can't contain links/)).toBeVisible()
+  await expect(record).toBeDisabled()
+  await dialog.getByLabel("Demo notes (optional)").fill("")
+
+  // 1. A demo failure: clear feedback, nothing recorded, still exported.
+  await dialog
+    .getByRole("checkbox", { name: /make this simulated posting attempt fail/ })
+    .check()
+  await record.click()
+  await expect(
+    card.getByRole("alert").filter({ hasText: "Simulated posting failed" }),
+  ).toBeVisible()
+  await expect(
+    card.getByText("Exported — Not Published", { exact: true }),
+  ).toBeVisible()
+  await expect(
+    card.getByRole("region", { name: "Package history" }).getByRole("listitem"),
+  ).toHaveCount(2)
+
+  // 2. An interrupted attempt: the server records it, the response is lost.
+  let cut = true
+  await page.route(
+    `**/api/relay/publications/${prepared.id}/simulate`,
+    async (route) => {
+      if (!cut) return route.continue()
+      cut = false
+      await route.fetch()
+      await route.abort()
+    },
+  )
+  await card.getByRole("button", { name: "Review and simulate…" }).click()
+  dialog = page.getByRole("alertdialog")
+  await dialog
+    .getByRole("checkbox", { name: /I completed the simulated posting step/ })
+    .check()
+  await dialog.getByRole("button", { name: "Record simulated outcome" }).click()
+  await expect(card.getByText(/may or may not have been saved/)).toBeVisible()
+
+  // 3. The panel reloads from the server: the interrupted attempt was saved
+  //    once, so it shows the single completion and offers no second one.
+  //    (Replaying the same request ID is covered by the PostgreSQL test.)
+  await expect(
+    card.getByRole("button", { name: "Review and simulate…" }),
+  ).toHaveCount(0)
+  await expect(
+    card
+      .getByRole("status")
+      .getByText("SIMULATED — NOT ACTUALLY PUBLISHED", { exact: true }),
+  ).toBeVisible()
+  await expect(
+    card.getByText(
+      /YouTube Shorts — Demo Channel \(MOCK ACCOUNT — NOT CONNECTED\)/,
+    ),
+  ).toBeVisible()
+  const history = card.getByRole("region", { name: "Package history" })
+  await expect(history.getByRole("listitem")).toHaveCount(3)
+  const detail = await (
+    await request.get(`/api/relay/publications/${prepared.id}`)
+  ).json()
+  expect(
+    detail.history.filter((e: { kind: string }) => e.kind === "simulated"),
+  ).toHaveLength(1)
+  expect(detail.publication.status).toBe("simulated")
+  // The completed schedule leaves Ready to prepare.
+  await page.reload()
+  await expect(
+    page.getByRole("region", { name: /Ready to prepare/ }),
+  ).not.toContainText(yt.ref)
+  expect(blocked).toEqual([])
+})
+
+test("B2: a withdrawn approval moves the package to Needs Attention and blocks simulation", async ({
+  page,
+  request,
+}) => {
+  await guardNetwork(page)
+  const prepared = await prepareViaApi(request, ig, "instagram_reels")
+  const exported = await request.post(
+    `/api/relay/publications/${prepared.id}/export`,
+    {
+      data: { requestId: rid(), expectedRevision: prepared.revision },
+    },
+  )
+  expect(exported.status()).toBe(200)
+  const live = await (await request.get(`/api/approvals/${ig.id}`)).json()
+  const withdrawn = await request.post(`/api/approvals/${ig.id}/decisions`, {
+    data: {
+      requestId: rid(),
+      expectedDecisionId: live.decision.id,
+      reviewId: live.decision.review_id,
+      kind: "withdrawn",
+      notes: "",
+      reason: "Relay E2E",
+      checklist: null,
+      revision: null,
+    },
+  })
+  expect(withdrawn.status(), await withdrawn.text()).toBe(200)
+  await page.goto("/relay")
+  await expect(page.getByLabel(/^Needs Attention: [1-9]/)).toBeVisible()
+  const queue = page.getByRole("region", { name: "Needs Attention" })
+  const item = queue
+    .getByRole("button")
+    .filter({ hasText: "Instagram Reels — Demo Channel" })
+  await expect(item).toContainText("The schedule was invalidated")
+  await item.click()
+  const card = pkg(page)
+  await expect(card.getByRole("alert")).toContainText("Needs Attention")
+  await expect(
+    card.getByRole("button", { name: "Review and simulate…" }),
+  ).toHaveCount(0)
+  await expect(card.getByRole("region", { name: "Package files" })).toHaveCount(
+    0,
+  )
+  const attempt = await request.post(
+    `/api/relay/publications/${prepared.id}/simulate`,
+    {
+      data: {
+        requestId: rid(),
+        expectedRevision: prepared.revision + 2,
+        confirmed: true,
+      },
+    },
+  )
+  expect(attempt.status()).toBe(409)
+  await expect(
+    page.getByRole("region", { name: "Recent activity" }),
+  ).toContainText("Needs Attention")
   expect(blocked).toEqual([])
 })
 
@@ -307,7 +546,7 @@ for (const viewport of [
       await page.goto("/relay")
       expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(0)
       const item = page
-        .getByRole("region", { name: /Packages and history/ })
+        .getByRole("region", { name: "Simulated" })
         .getByRole("button")
         .first()
       await item.focus()

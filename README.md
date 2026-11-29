@@ -781,14 +781,14 @@ cancellation, reconfirmation and bulk scheduling. Scheduled never means
 Published: a due video is Due — Awaiting Relay.
 See [Tempo scheduling](docs/tempo-scheduling.md).
 
-### Relay publishing (DV-007B1, mock-first)
+### Relay publishing (DV-007B1–B2, mock-first)
 
 `/relay` prepares verified export packages (exact approved MP4, an
 owner-reviewed post text with an affiliate disclosure, a manifest pinning
 the approval, video, schedule and frozen affiliate link) for scheduled
 videos. Its three channels are simulated demo channels marked **MOCK
 ACCOUNT — NOT CONNECTED**; nothing is ever published, and a simulation is
-labelled **Simulated — Not Actually Published**. Writes run only in the
+labelled **SIMULATED — NOT ACTUALLY PUBLISHED**. Writes run only in the
 isolated demo (`yarn build && yarn relay:demo`, a scratch database and
 temporary media on 127.0.0.1:3220); on your normal server Relay is
 read-only. See [Relay publishing](docs/relay-publishing.md).

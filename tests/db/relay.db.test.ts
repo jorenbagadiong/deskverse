@@ -140,7 +140,21 @@ const act = (
   publicationId: string,
   expectedRevision: number,
   requestId = randomUUID(),
-) => fn(pool, { requestId, publicationId, expectedRevision }, root, { env })
+  extra: Record<string, unknown> = {},
+) =>
+  fn(
+    pool,
+    {
+      requestId,
+      publicationId,
+      expectedRevision,
+      // Simulation needs the owner's explicit confirmation (DV-007B2).
+      ...(fn === simulatePublication ? { confirmed: true } : {}),
+      ...extra,
+    },
+    root,
+    { env },
+  )
 
 beforeAll(async () => {
   scratch = await createScratchDatabase("relay")
@@ -176,7 +190,7 @@ beforeAll(async () => {
       pool,
       dataRoot: root,
       fixturePort: sites.port,
-      platforms: ["tiktok"],
+      platforms: ["tiktok", "youtube_shorts"],
     })),
   ]
   // Upgrade evidence: back up the populated 0009 database, restore it and
@@ -341,7 +355,7 @@ describe("Relay foundation (real PostgreSQL)", () => {
     const body = await o.json()
     expect(body.mode.demo).toBe(false)
     expect(body.channels).toHaveLength(3)
-    expect(body.candidates).toHaveLength(4)
+    expect(body.candidates).toHaveLength(5)
     const foreign = await overviewRoute(
       new Request("http://127.0.0.1:3000/api/relay", {
         headers: { host: "evil.example" },
@@ -535,6 +549,16 @@ describe("Relay foundation (real PostgreSQL)", () => {
       "DELETE FROM relay_publications WHERE id = $1",
     ])
       await expect(pool.query(sql, [p.id])).rejects.toThrow()
+    // A schedule is simulated once: it leaves Ready to Prepare, and a new
+    // package for it is refused.
+    const overview = await relayOverview(pool, { env })
+    expect(overview.candidates.map((c) => c.schedule.id)).not.toContain(
+      f.scheduleId,
+    )
+    const text = (await saveTemplate(f)).postText
+    await expect(prepare(f, text.id)).rejects.toMatchObject({
+      code: "already-simulated",
+    })
     // A later change to the schedule leaves the simulated record as it was.
     const s = await schedule(f)
     await rescheduleSchedule(
@@ -668,6 +692,128 @@ describe("Relay foundation (real PostgreSQL)", () => {
     expect(
       (await checkPublication(pool, p.id, root, { env })).publication.status,
     ).toBe("needs_attention")
+  })
+
+  it("B2: needs explicit confirmation, records notes as demo evidence, and retries a failed simulation safely", async () => {
+    const f = by("youtube_shorts", 1)
+    const text = (await saveTemplate(f)).postText
+    const prepared = (await prepare(f, text.id)).publication
+    // The read-only readiness view sees a tampered package without recording it.
+    const post = path.join(packagesRoot(root), prepared.id, "post.txt")
+    const original = await fs.readFile(post)
+    await fs.appendFile(post, "x")
+    const before = await counts()
+    const tampered = await publicationDetail(pool, prepared.id, root)
+    expect(tampered.readiness).toMatchObject({
+      valid: false,
+      wouldFlag: "package_mismatch",
+    })
+    expect(await counts()).toEqual(before)
+    expect(tampered.publication.status).toBe("prepared")
+    await fs.writeFile(post, original)
+    const exported = (
+      await act(exportPublication, prepared.id, prepared.revision)
+    ).publication
+    const ready = await publicationDetail(pool, prepared.id, root)
+    expect(ready.readiness).toMatchObject({
+      valid: true,
+      wouldFlag: null,
+      postTextIntact: true,
+      approval: { eligible: true, current: true, kind: "approved" },
+      schedule: { status: "scheduled", ownerTimeZone: "Asia/Manila" },
+    })
+    // No confirmation, or a false one, or notes with a link: refused, nothing recorded.
+    const call = (extra: Record<string, unknown>, requestId = randomUUID()) =>
+      simulatePublication(
+        pool,
+        {
+          requestId,
+          publicationId: prepared.id,
+          expectedRevision: exported.revision,
+          ...extra,
+        },
+        root,
+        { env },
+      )
+    await expect(call({})).rejects.toMatchObject({ status: 400 })
+    await expect(call({ confirmed: false })).rejects.toMatchObject({
+      status: 400,
+    })
+    await expect(
+      call({
+        confirmed: true,
+        notes: "posted at https://www.youtube.com/shorts/abc",
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+    // A failed simulated posting step records nothing and leaves the package exported.
+    const mid = await counts()
+    await expect(
+      call({ confirmed: true, demoFailure: true }),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: "simulation-failed",
+    })
+    expect(await counts()).toEqual(mid)
+    const still = await publicationDetail(pool, prepared.id, root)
+    expect(still.publication).toMatchObject({
+      status: "exported",
+      revision: exported.revision,
+    })
+    // Retry: one completion record, with the owner's notes as synthetic evidence.
+    const requestId = randomUUID()
+    const done = await call(
+      { confirmed: true, notes: "Demo check: caption looked right." },
+      requestId,
+    )
+    expect(done.publication.status).toBe("simulated")
+    expect(done.event.details).toMatchObject({
+      label: SIMULATED_LABEL,
+      adapter: "mock",
+      confirmedBy: "owner",
+      notes: "Demo check: caption looked right.",
+    })
+    expect(String(done.event.details.evidence)).toMatch(/not proof of a post/)
+    // An interrupted client retries with the same request: replayed, never duplicated.
+    expect(
+      await call(
+        { confirmed: true, notes: "Demo check: caption looked right." },
+        requestId,
+      ),
+    ).toMatchObject({
+      replayed: true,
+      publication: { simulationRef: done.publication.simulationRef },
+    })
+    await expect(
+      call({ confirmed: true, notes: "changed" }, requestId),
+    ).rejects.toMatchObject({
+      code: "request-reused",
+    })
+    await expect(
+      simulatePublication(
+        pool,
+        {
+          requestId: randomUUID(),
+          publicationId: prepared.id,
+          expectedRevision: done.publication.revision,
+          confirmed: true,
+        },
+        root,
+        { env },
+      ),
+    ).rejects.toMatchObject({ code: "already-simulated" })
+    const history = (await publicationDetail(pool, prepared.id, root)).history
+    expect(history.map((e) => e.kind)).toEqual([
+      "prepared",
+      "exported",
+      "simulated",
+    ])
+    expect(history.filter((e) => e.kind === "simulated")).toHaveLength(1)
+    const overview = await relayOverview(pool, { env })
+    expect(overview.counts.simulated).toBeGreaterThanOrEqual(2)
+    expect(overview.activity[0]).toMatchObject({
+      publicationId: prepared.id,
+      kind: "simulated",
+    })
   })
 
   it("survives a restart with history intact", async () => {
