@@ -13,6 +13,7 @@ const nav = [
   { href: "/tickets", label: "Tickets" },
   { href: "/approvals", label: "Approvals" },
   { href: "/schedule", label: "Schedule" },
+  { href: "/relay", label: "Relay" },
   { href: "/office", label: "Office" },
   { href: "/studio/pixel", label: "Studio" },
   { href: "/brand", label: "Brand", className: "max-[549px]:hidden" },

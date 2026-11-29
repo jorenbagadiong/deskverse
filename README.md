@@ -726,8 +726,8 @@ Rendering, uploads and downloads followed in DV-003B (above).
 ## Future milestones
 
 The plan from here is the Affiliate Ticket workflow in
-[docs/ROADMAP.md](docs/ROADMAP.md). DV-005C through DV-006C are complete. Next is **DV-007A: Tempo
-scheduling** (in progress); Relay publishing (DV-007B) follows.
+[docs/ROADMAP.md](docs/ROADMAP.md). DV-005C through DV-007A are complete. **DV-007B: Relay
+publishing** is in progress (DV-007B1, a mock-first foundation, awaits review).
 Earlier ideas:
 
 - **Remaining AI team.** Quill, Vera, Relay and Ledger join the office using
@@ -771,7 +771,7 @@ compatible Linux or WSL worker. See
 [Automatic campaign handoffs](docs/automatic-campaign-handoffs.md) for the
 launch contract, worker requirements and verification commands.
 
-### Tempo scheduling (DV-007A, in progress)
+### Tempo scheduling (DV-007A)
 
 Tempo's scheduling contract, migration `0009_tempo_scheduling`, owner-zone
 daily quotas, persistent approval invalidation and local `/api/schedule`
@@ -780,3 +780,15 @@ preferences, calendar and agenda, approved videos, scheduling, rescheduling,
 cancellation, reconfirmation and bulk scheduling. Scheduled never means
 Published: a due video is Due — Awaiting Relay.
 See [Tempo scheduling](docs/tempo-scheduling.md).
+
+### Relay publishing (DV-007B1, mock-first)
+
+`/relay` prepares verified export packages (exact approved MP4, an
+owner-reviewed post text with an affiliate disclosure, a manifest pinning
+the approval, video, schedule and frozen affiliate link) for scheduled
+videos. Its three channels are simulated demo channels marked **MOCK
+ACCOUNT — NOT CONNECTED**; nothing is ever published, and a simulation is
+labelled **Simulated — Not Actually Published**. Writes run only in the
+isolated demo (`yarn build && yarn relay:demo`, a scratch database and
+temporary media on 127.0.0.1:3220); on your normal server Relay is
+read-only. See [Relay publishing](docs/relay-publishing.md).

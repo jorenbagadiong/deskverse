@@ -546,3 +546,14 @@ Pixel deliverables, Vera reviews and approval decisions persistently
 invalidate affected schedules. Format-3 backups include the new tables
 through the PostgreSQL dump and row-count manifest; the manifest format is
 unchanged. See [Tempo scheduling](tempo-scheduling.md).
+
+### Relay publishing (DV-007B1)
+
+Migration `0010_relay_publications` adds `relay_post_texts`,
+`relay_publications` and the append-only `relay_publication_events`, plus a
+pin key on `tempo_schedules` (it contains the primary key, so existing rows
+satisfy it). Every row is a DEMO row for a simulated channel. A trigger on
+`tempo_schedules` marks open packages Needs Attention whenever a schedule's
+revision changes. Format-3 backups include the new tables through the dump;
+package files are derived and not backed up. See
+[Relay publishing](relay-publishing.md).

@@ -2,7 +2,7 @@
 
 **Version 1.1:** Affiliate Ticket architecture (approved 2026-11-21)
 **Environment:** your own computer, Windows 11 + WSL2 Ubuntu
-**Current milestone:** DV-007A, Tempo scheduling (in progress; Phases A–C implemented, Phase D acceptance hardening done, awaiting final acceptance).
+**Current milestone:** DV-007B, Relay publishing (DV-007B1 mock-first foundation implemented, awaiting review). DV-007A Tempo scheduling is complete.
 
 ## 1. Vision
 
@@ -174,14 +174,18 @@ products are processing, blocked or under revision.
 - **DV-007A: Tempo (scheduling).** `/schedule` with publishing windows,
   daily limits, time zones, conflicts, priorities and rescheduling. Only
   approved content is scheduled.
-  _Status:_ in progress. Phase A (scheduling contract, migration
-  `0009_tempo_scheduling`, persistent invalidation, quotas and time zones) and
-  Phase B (local scheduling APIs under `/api/schedule`) and Phase C (the
-  `/schedule` page) are implemented; final acceptance is pending. See
+  _Status:_ complete. Phases A–D (scheduling contract and migration
+  `0009_tempo_scheduling`, local APIs under `/api/schedule`, the `/schedule`
+  page, acceptance hardening) were accepted and committed. See
   [Tempo scheduling](tempo-scheduling.md).
 - **DV-007B: Relay (publishing).** Prepare MP4 exports, captions,
   disclosures and links. Record manual publishing confirmations first; add
   authorised official publishing integrations later, if they are available.
+  _Status:_ in progress. DV-007B1 (mock-first foundation: migration
+  `0010_relay_publications`, three simulated demo channels, verified export
+  packages, owner-reviewed post text, the `/relay` page and an isolated demo
+  server) is implemented and awaiting review; the owner database stays at 0009. DV-007B2 (manual export and confirmation) and DV-007B3 (history and
+  recovery) follow. See [Relay publishing](relay-publishing.md).
 
 _Acceptance:_ publication status accurately distinguishes Scheduled,
 Publishing, Published and Failed.

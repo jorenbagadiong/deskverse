@@ -71,6 +71,13 @@
       "when": 1795837654538,
       "tag": "0009_tempo_scheduling",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795936716509,
+      "tag": "0010_relay_publications",
+      "breakpoints": true
     }
   ]
 }

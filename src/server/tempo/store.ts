@@ -628,7 +628,7 @@ async function replay(
 }
 
 /** Steps 2–4, then live eligibility (never a saved receipt). */
-async function lockAndCheck(
+export async function lockAndCheck(
   c: Client,
   deliverableId: string,
   dataRoot: string,

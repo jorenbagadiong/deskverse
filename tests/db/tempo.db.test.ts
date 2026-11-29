@@ -253,7 +253,10 @@ describe("Tempo scheduling foundation (real PostgreSQL)", () => {
     expect(migrationEvidence.restoredAt).toBe(
       "0008_automatic_campaign_handoffs",
     )
-    expect(migrationEvidence.applied).toEqual(["0009_tempo_scheduling"])
+    expect(migrationEvidence.applied).toEqual([
+      "0009_tempo_scheduling",
+      "0010_relay_publications",
+    ])
     const before = migrationEvidence.before as Record<string, string>
     const after = migrationEvidence.after as Record<string, string>
     expect(Number(before.approval_decisions.split(":")[0])).toBe(4)
@@ -1214,7 +1217,7 @@ describe("Tempo scheduling foundation (real PostgreSQL)", () => {
       })
       expect(backup.manifest.formatVersion).toBe(3)
       expect(backup.manifest.database.migrations.current).toBe(
-        "0009_tempo_scheduling",
+        "0010_relay_publications",
       )
       expect(backup.manifest.database.tables.tempo_schedules).toBeGreaterThan(0)
       expect(

@@ -166,6 +166,9 @@ async function startApp() {
         DESKVERSE_CAMPAIGN_TEST: process.env.E2E_CAMPAIGN === "1" ? "1" : "",
         // Scout research (DV-005A): offered by the app; the worker does it.
         DESKVERSE_SCOUT_RETRIEVAL: "on",
+        // Relay demo mode (DV-007B1): writes and simulated publishing are
+        // allowed only on this scratch database with temporary media.
+        DESKVERSE_RELAY_DEMO: "1",
       },
     },
   )

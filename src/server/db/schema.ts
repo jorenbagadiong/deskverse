@@ -1658,6 +1658,12 @@ export const tempoSchedules = pgTable(
         approvalDecisions.deliverableSha256,
       ],
     }).onDelete("restrict"),
+    // DV-007B1: lets a Relay publication pin its schedule's video and platform.
+    unique("tempo_schedules_relay_pin_unique").on(
+      t.id,
+      t.deliverableId,
+      t.platform,
+    ),
     uniqueIndex("tempo_schedules_active_deliverable_unique")
       .on(t.deliverableId)
       .where(sql`${t.status} = 'scheduled'`),
@@ -1767,8 +1773,267 @@ export const tempoScheduleEvents = pgTable(
   ],
 )
 
+/**
+ * Relay publishing (DV-007B1, migration 0010). Mock-first: every row is a
+ * DEMO row for a simulated channel. channel_mode only allows 'mock' and
+ * is_demo must match it, so a simulated record can never become a real one
+ * by changing a flag: real channels need a new migration. There is no
+ * "published" status or event at all.
+ */
+export const relayPostTexts = pgTable(
+  "relay_post_texts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => pixelDeliverables.id, { onDelete: "restrict" }),
+    platform: text("platform").notNull(),
+    version: integer("version").notNull(),
+    body: text("body").notNull(),
+    checksum: text("checksum").notNull(),
+    disclosure: text("disclosure").notNull(),
+    requestId: uuid("request_id").notNull().unique(),
+    requestHash: text("request_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    unique("relay_post_texts_version_unique").on(
+      t.deliverableId,
+      t.platform,
+      t.version,
+    ),
+    unique("relay_post_texts_pin_unique").on(
+      t.id,
+      t.deliverableId,
+      t.platform,
+      t.version,
+      t.checksum,
+    ),
+    check(
+      "relay_post_texts_platform_check",
+      sql`${t.platform} IN ('tiktok', 'youtube_shorts', 'instagram_reels')`,
+    ),
+    check("relay_post_texts_version_check", sql`${t.version} >= 1`),
+    check(
+      "relay_post_texts_body_check",
+      sql`char_length(${t.body}) BETWEEN 1 AND 5000 AND ${t.body} = btrim(${t.body})`,
+    ),
+    check(
+      "relay_post_texts_hash_check",
+      sql`${t.checksum} ~ '^[0-9a-f]{64}$' AND ${t.requestHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      "relay_post_texts_disclosure_check",
+      sql`char_length(${t.disclosure}) BETWEEN 1 AND 40`,
+    ),
+  ],
+)
+
+export const relayPublications = pgTable(
+  "relay_publications",
+  {
+    id: uuid("id").primaryKey(),
+    scheduleId: uuid("schedule_id").notNull(),
+    scheduleRevision: integer("schedule_revision").notNull(),
+    ticketId: uuid("ticket_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    deliverableId: uuid("deliverable_id").notNull(),
+    deliverableVersion: integer("deliverable_version").notNull(),
+    deliverableSha256: text("deliverable_sha256").notNull(),
+    reviewId: uuid("review_id").notNull(),
+    reviewVersion: integer("review_version").notNull(),
+    reviewChecksum: text("review_checksum").notNull(),
+    decisionId: uuid("decision_id").notNull(),
+    platform: text("platform").notNull(),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+    channelId: text("channel_id").notNull(),
+    channelMode: text("channel_mode").notNull(),
+    isDemo: boolean("is_demo").notNull(),
+    postTextId: uuid("post_text_id").notNull(),
+    postTextVersion: integer("post_text_version").notNull(),
+    postTextChecksum: text("post_text_checksum").notNull(),
+    affiliateUrl: text("affiliate_url").notNull(),
+    packageSha256: text("package_sha256").notNull(),
+    packageBytes: bigint("package_bytes", { mode: "number" }).notNull(),
+    status: text("status").notNull(),
+    attentionReason: text("attention_reason"),
+    simulationRef: text("simulation_ref"),
+    revision: integer("revision").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: "relay_publications_schedule_pin_fk",
+      columns: [t.scheduleId, t.deliverableId, t.platform],
+      foreignColumns: [
+        tempoSchedules.id,
+        tempoSchedules.deliverableId,
+        tempoSchedules.platform,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "relay_publications_review_pin_fk",
+      columns: [
+        t.reviewId,
+        t.ticketId,
+        t.productId,
+        t.deliverableId,
+        t.deliverableVersion,
+        t.deliverableSha256,
+        t.reviewVersion,
+        t.reviewChecksum,
+      ],
+      foreignColumns: [
+        veraReviews.id,
+        veraReviews.ticketId,
+        veraReviews.productId,
+        veraReviews.deliverableId,
+        veraReviews.deliverableVersion,
+        veraReviews.deliverableSha256,
+        veraReviews.reviewVersion,
+        veraReviews.checksum,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "relay_publications_decision_pin_fk",
+      columns: [
+        t.decisionId,
+        t.deliverableId,
+        t.reviewId,
+        t.reviewVersion,
+        t.reviewChecksum,
+        t.deliverableSha256,
+      ],
+      foreignColumns: [
+        approvalDecisions.id,
+        approvalDecisions.deliverableId,
+        approvalDecisions.reviewId,
+        approvalDecisions.reviewVersion,
+        approvalDecisions.reviewChecksum,
+        approvalDecisions.deliverableSha256,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "relay_publications_post_text_pin_fk",
+      columns: [
+        t.postTextId,
+        t.deliverableId,
+        t.platform,
+        t.postTextVersion,
+        t.postTextChecksum,
+      ],
+      foreignColumns: [
+        relayPostTexts.id,
+        relayPostTexts.deliverableId,
+        relayPostTexts.platform,
+        relayPostTexts.version,
+        relayPostTexts.checksum,
+      ],
+    }).onDelete("restrict"),
+    uniqueIndex("relay_publications_open_unique")
+      .on(t.scheduleId)
+      .where(sql`${t.status} IN ('prepared', 'exported')`),
+    uniqueIndex("relay_publications_simulated_unique")
+      .on(t.scheduleId)
+      .where(sql`${t.status} = 'simulated'`),
+    unique("relay_publications_simulation_ref_unique").on(t.simulationRef),
+    index("relay_publications_schedule_idx").on(t.scheduleId, t.createdAt),
+    check(
+      "relay_publications_platform_check",
+      sql`${t.platform} IN ('tiktok', 'youtube_shorts', 'instagram_reels')`,
+    ),
+    check(
+      "relay_publications_channel_check",
+      sql`${t.channelMode} = 'mock' AND ${t.isDemo} = (${t.channelMode} = 'mock') AND ${t.channelId} ~ '^demo-[a-z0-9-]{1,40}$'`,
+    ),
+    check(
+      "relay_publications_status_check",
+      sql`${t.status} IN ('prepared', 'exported', 'simulated', 'needs_attention')`,
+    ),
+    check(
+      "relay_publications_attention_check",
+      sql`(${t.status} = 'needs_attention') = (${t.attentionReason} IS NOT NULL) AND (${t.attentionReason} IS NULL OR ${t.attentionReason} IN ('schedule_changed', 'schedule_invalidated', 'schedule_cancelled', 'schedule_superseded', 'approval_changed', 'not_eligible', 'media_mismatch', 'package_mismatch'))`,
+    ),
+    check(
+      "relay_publications_simulation_check",
+      sql`(${t.status} = 'simulated') = (${t.simulationRef} IS NOT NULL) AND (${t.simulationRef} IS NULL OR (${t.isDemo} AND ${t.simulationRef} ~ '^DEMO-SIM-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))`,
+    ),
+    check(
+      "relay_publications_hash_check",
+      sql`${t.deliverableSha256} ~ '^[0-9a-f]{64}$' AND ${t.packageSha256} ~ '^[0-9a-f]{64}$' AND ${t.postTextChecksum} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      "relay_publications_url_check",
+      sql`${t.affiliateUrl} ~ '^https?://' AND char_length(${t.affiliateUrl}) <= 2048`,
+    ),
+    check(
+      "relay_publications_revision_check",
+      sql`${t.revision} >= 1 AND ${t.scheduleRevision} >= 1 AND ${t.packageBytes} > 0`,
+    ),
+  ],
+)
+
+export const relayPublicationEvents = pgTable(
+  "relay_publication_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    publicationId: uuid("publication_id")
+      .notNull()
+      .references(() => relayPublications.id, { onDelete: "restrict" }),
+    revision: integer("revision").notNull(),
+    kind: text("kind").notNull(),
+    reason: text("reason"),
+    simulationRef: text("simulation_ref"),
+    details: jsonb("details")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    requestId: uuid("request_id").unique(),
+    requestHash: text("request_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    unique("relay_publication_events_revision_unique").on(
+      t.publicationId,
+      t.revision,
+    ),
+    check(
+      "relay_publication_events_kind_check",
+      sql`${t.kind} IN ('prepared', 'exported', 'simulated', 'needs_attention')`,
+    ),
+    check(
+      "relay_publication_events_reason_check",
+      sql`(${t.kind} = 'needs_attention') = (${t.reason} IS NOT NULL)`,
+    ),
+    check(
+      "relay_publication_events_simulation_check",
+      sql`(${t.kind} = 'simulated') = (${t.simulationRef} IS NOT NULL)`,
+    ),
+    check(
+      "relay_publication_events_request_check",
+      sql`(${t.requestId} IS NULL) = (${t.requestHash} IS NULL) AND (${t.requestHash} IS NULL OR ${t.requestHash} ~ '^[0-9a-f]{64}$') AND ((${t.kind} IN ('prepared', 'exported', 'simulated')) = (${t.requestId} IS NOT NULL))`,
+    ),
+    check(
+      "relay_publication_events_details_check",
+      sql`jsonb_typeof(${t.details}) = 'object' AND pg_column_size(${t.details}) <= 8192`,
+    ),
+  ],
+)
+
 export const schema = {
   approvalDecisions,
+  relayPostTexts,
+  relayPublications,
+  relayPublicationEvents,
   tempoSettings,
   tempoSchedules,
   tempoScheduleEvents,

@@ -304,6 +304,7 @@ describe("backup and restore with Scout research", () => {
           "0007_approval_inbox",
           "0008_automatic_campaign_handoffs",
           "0009_tempo_scheduling",
+          "0010_relay_publications",
         ])
         const kept = (
           await pool.query("SELECT kind, payload FROM task_results")
