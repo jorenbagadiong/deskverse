@@ -2,46 +2,51 @@ import type { Page } from "@playwright/test"
 
 import {
   clearInteractionState,
-  draws,
   expect,
+  frames,
+  member,
+  nameplate,
   officeView,
   openOffice,
   test,
+  trackExternalRequests,
   waitForCameraSettled,
   waitForIdleScene,
 } from "./fixtures"
 
 const location = (page: Page) => page.locator("[data-location]")
-const plate = (page: Page, name: string) =>
-  officeView(page).locator("[aria-hidden='true'] span", { hasText: name })
-const pick = (page: Page, name: string) =>
-  page.getByRole("radio", { name: new RegExp(`^${name}`) }).click()
 const movement = (page: Page) => page.getByRole("group", { name: "Location" })
+const moveButton = (page: Page, name: string) =>
+  movement(page).getByRole("button", { name, exact: true })
+const card = (page: Page) => officeView(page).locator("[data-status-card]")
+const transform = (page: Page, name: string) =>
+  nameplate(page, name).evaluate((el) => (el as HTMLElement).style.transform)
 
 test.describe("living office: walking (desktop)", () => {
-  test("walks to the pantry and back without touching the task status", async ({
+  test("walks from the office to the pantry, the meeting room and back, status untouched", async ({
     page,
   }) => {
+    const external = trackExternalRequests(page)
     await openOffice(page)
-    await pick(page, "Quill")
-    await expect(location(page)).toHaveText("At workstation · Operations Room")
-    const before = await plate(page, "Quill").evaluate(
-      (el) => (el as HTMLElement).style.transform,
-    )
+    await member(page, "Quill").click()
+    await expect(location(page)).toHaveText("At workstation · Quill's office")
+    const before = await transform(page, "Quill")
 
-    await movement(page)
-      .getByRole("button", { name: "Visit the pantry" })
-      .click()
+    await moveButton(page, "Visit the pantry").click()
     await expect(location(page)).toHaveText("Walking to the pantry")
-    // The nameplate follows the walker across the floor.
+    // The nameplate (and the card) follow the walker.
+    await expect.poll(() => transform(page, "Quill")).not.toBe(before)
+    const cardAt = await card(page).evaluate((el) =>
+      getComputedStyle(el).getPropertyValue("--card-x"),
+    )
     await expect
       .poll(() =>
-        plate(page, "Quill").evaluate(
-          (el) => (el as HTMLElement).style.transform,
+        card(page).evaluate((el) =>
+          getComputedStyle(el).getPropertyValue("--card-x"),
         ),
       )
-      .not.toBe(before)
-    await expect(location(page)).toHaveText("Pantry · coffee counter", {
+      .not.toBe(cardAt)
+    await expect(location(page)).toHaveText("Pantry · coffee island", {
       timeout: 30_000,
     })
     await expect(page.locator("[data-status-badge]")).toHaveText("Idle")
@@ -49,91 +54,108 @@ test.describe("living office: walking (desktop)", () => {
       page.locator("[data-activity-kind='movement']").first(),
     ).toHaveText("Coffee break")
 
-    // Room to room: from the pantry straight to the meeting room.
-    await movement(page)
-      .getByRole("button", { name: "Go to the meeting room" })
-      .click()
+    await moveButton(page, "Go to the meeting room").click()
     await expect(location(page)).toHaveText("Walking to the meeting room")
     await expect(location(page)).toHaveText("Meeting Room · conference table", {
       timeout: 30_000,
     })
-    await expect(page.locator("[data-status-badge]")).toHaveText("Idle")
-
-    await movement(page)
-      .getByRole("button", { name: "Return to workstation" })
-      .click()
-    await expect(location(page)).toHaveText(
-      "At workstation · Operations Room",
-      {
-        timeout: 30_000,
-      },
-    )
-    // Arrived: rendering settles again (frame-on-demand is preserved).
-    await waitForIdleScene(page, 800, 20_000).catch(() => {
-      // Scout and Relay keep working at their desks, which animates; that's fine.
+    await moveButton(page, "Return to workstation").click()
+    await expect(location(page)).toHaveText("At workstation · Quill's office", {
+      timeout: 30_000,
     })
+    expect(external).toEqual([])
   })
 
   test("stop interrupts a walk mid-corridor", async ({ page }) => {
     await openOffice(page)
-    await pick(page, "Vera")
-    await movement(page)
-      .getByRole("button", { name: "Rest in the lounge" })
-      .click()
+    await member(page, "Vera").click()
+    await moveButton(page, "Rest in the lounge").click()
     await expect(location(page)).toHaveText("Walking to the lounge")
     await page.waitForTimeout(1200)
-    await movement(page).getByRole("button", { name: "Stop" }).click()
+    await moveButton(page, "Stop").click()
     await expect(location(page)).not.toHaveText("Walking to the lounge")
-    await expect(
-      movement(page).getByRole("button", { name: "Stop" }),
-    ).toBeDisabled()
-    // The camera eases onto where she stopped; then nothing moves any more
-    // (a walker still heading to the lounge would keep the nameplate moving).
+    await expect(moveButton(page, "Stop")).toBeDisabled()
+    // The camera eases onto where she stopped; then nothing moves any more.
     await waitForCameraSettled(page)
-    await expect(location(page)).toHaveText(/^Stopped · |^Operations Room$/)
     await expect(location(page)).not.toHaveText(/sofa/)
-    await movement(page)
-      .getByRole("button", { name: "Return to workstation" })
-      .click()
-    await expect(location(page)).toHaveText(
-      "At workstation · Operations Room",
-      {
-        timeout: 30_000,
-      },
-    )
+    await moveButton(page, "Return to workstation").click()
+    await expect(location(page)).toHaveText("At workstation · Vera's office", {
+      timeout: 30_000,
+    })
   })
 
-  test("working employees stay at their desk until the task is done", async ({
+  test("every movement button explains when it can't be used", async ({
     page,
   }) => {
     await openOffice(page)
-    await pick(page, "Scout")
-    await expect(
-      movement(page).getByRole("button", { name: "Visit the pantry" }),
-    ).toBeDisabled()
+    // At the desk: no need to return, nothing to stop.
+    await member(page, "Ledger").click()
+    await expect(moveButton(page, "Return to workstation")).toBeDisabled()
+    await expect(moveButton(page, "Return to workstation")).toHaveAttribute(
+      "title",
+      "Already at the workstation",
+    )
+    await expect(moveButton(page, "Stop")).toHaveAttribute(
+      "title",
+      "Not walking",
+    )
+    for (const name of [
+      "Visit the pantry",
+      "Rest in the lounge",
+      "Go to a gaming station",
+      "Go to the meeting room",
+    ])
+      await expect(moveButton(page, name)).toBeEnabled()
+    // Working: busy, so no breaks.
+    await member(page, "Scout").click()
+    await expect(moveButton(page, "Visit the pantry")).toBeDisabled()
     await expect(page.getByText(/Breaks: Busy with a task/)).toBeVisible()
+    // Three gaming stations: the fourth player finds them all taken.
+    for (const name of ["Quill", "Vera", "Tempo"]) {
+      await member(page, name).click()
+      await moveButton(page, "Go to a gaming station").click()
+    }
+    await member(page, "Ledger").click()
+    await expect(moveButton(page, "Go to a gaming station")).toBeDisabled()
+    await expect(moveButton(page, "Go to a gaming station")).toHaveAttribute(
+      "title",
+      "All spots are taken",
+    )
+  })
+
+  test("free roam gets idle colleagues up, and the switch turns it off", async ({
+    page,
+  }) => {
+    await openOffice(page, { roam: true })
+    const roam = page.getByRole("switch", { name: /Free roam/ })
+    await expect(roam).toBeChecked()
+    // Someone idle gets up within a couple of ticks; workers stay put.
+    await expect(
+      page.locator("[data-activity-kind='movement']").first(),
+    ).toBeVisible({ timeout: 15_000 })
+    await member(page, "Scout").click()
+    await expect(location(page)).toHaveText("At workstation · Scout's office")
+    await roam.click()
+    await expect(roam).not.toBeChecked()
   })
 })
 
 test.describe("living office: reduced motion", () => {
   test.use({ contextOptions: { reducedMotion: "reduce" } })
 
-  test("moves between rooms are instant", async ({ page }) => {
+  test("draws nothing while idle, and moves are instant", async ({ page }) => {
     await openOffice(page)
-    await pick(page, "Quill")
+    await waitForIdleScene(page)
+    const before = await frames(page)
+    await page.waitForTimeout(2500)
+    expect(await frames(page), "no continuous drawing").toBe(before)
+
+    await member(page, "Quill").click()
     await movement(page)
       .getByRole("button", { name: "Rest in the lounge" })
       .click()
     await expect(location(page)).toHaveText("Gaming & Rest Lounge · sofa")
-    await expect(page.getByRole("radio", { name: /^Quill/ })).toContainText(
-      "Resting",
-    )
-    await movement(page)
-      .getByRole("button", { name: "Go to a gaming station" })
-      .click()
-    await expect(location(page)).toHaveText(
-      "Gaming & Rest Lounge · gaming station",
-    )
+    await expect(member(page, "Quill")).toContainText("Resting")
     await movement(page)
       .getByRole("button", { name: "Go to the meeting room" })
       .click()
@@ -143,34 +165,35 @@ test.describe("living office: reduced motion", () => {
       .getByRole("radiogroup", { name: "Set state directly" })
       .getByRole("radio", { name: "Working" })
       .click()
-    await expect(location(page)).toHaveText("At workstation · Operations Room")
+    await expect(location(page)).toHaveText("At workstation · Quill's office")
   })
 
-  test("the camera rotates a full 360° and back to the identical view", async ({
-    page,
-  }) => {
+  test("zoom and reset are exact under reduced motion", async ({ page }) => {
     await openOffice(page)
     await waitForIdleScene(page)
-    const canvas = officeView(page).locator("canvas")
+    const canvas = officeView(page).getByTestId("office-canvas")
+    // Compare only the drawing: mask the DOM controls on top of it.
     const overlays = [
       page.getByRole("toolbar", { name: "Camera" }),
       page.getByRole("radiogroup", { name: "Rooms" }),
       page.getByRole("radiogroup", { name: "Office display" }),
       page.getByRole("button", { name: "Enter fullscreen" }),
+      page.getByText("Simulated").first(),
     ]
     const shot = () => canvas.screenshot({ mask: overlays })
     await clearInteractionState(page)
     const initial = await shot()
-    const rotate = page.getByRole("button", { name: "Rotate right" })
-    for (let i = 0; i < 10; i++) await rotate.click()
+    await page.getByRole("button", { name: "Zoom in" }).click()
     await waitForIdleScene(page)
     await clearInteractionState(page)
-    // Halfway round: the camera looks from behind, through the hidden walls.
     expect(Buffer.compare(initial, await shot())).not.toBe(0)
-    for (let i = 0; i < 10; i++) await rotate.click()
+    await page.getByRole("button", { name: "Reset view" }).click()
     await waitForIdleScene(page)
     await clearInteractionState(page)
-    expect(Buffer.compare(initial, await shot()), "full turn").toBe(0)
+    expect(
+      Buffer.compare(initial, await shot()),
+      "reset restores the view",
+    ).toBe(0)
   })
 })
 
@@ -189,13 +212,13 @@ test.describe("living office: layout and fullscreen", () => {
     expect(cards.y).toBeGreaterThanOrEqual(view.y + view.height)
   })
 
-  test("enters and leaves fullscreen, keeping the scene and selection", async ({
+  test("enters and leaves fullscreen, keeping the office and selection", async ({
     page,
   }) => {
     await openOffice(page)
-    await pick(page, "Pixel")
+    await member(page, "Pixel").click()
     await officeView(page)
-      .locator("canvas")
+      .getByTestId("office-canvas")
       .evaluate((el) => el.setAttribute("data-e2e-mark", "same"))
 
     await page.getByRole("button", { name: "Enter fullscreen" }).click()
@@ -203,12 +226,9 @@ test.describe("living office: layout and fullscreen", () => {
     await expect
       .poll(() => page.evaluate(() => !!document.fullscreenElement))
       .toBe(true)
-    // The selected employee stays visible in fullscreen.
-    await expect(
-      officeView(page).getByText("Pixel", { exact: true }).last(),
-    ).toBeVisible()
-    const d0 = await draws(page)
-    await expect.poll(() => draws(page)).toBeGreaterThan(d0) // reframed after resize
+    await expect(card(page)).toHaveAttribute("data-status-card", "pixel")
+    const f0 = await frames(page)
+    await expect.poll(() => frames(page)).toBeGreaterThan(f0) // reframed after resize
 
     // Leaving by the browser (as Escape does) restores the layout too.
     await page.evaluate(() => document.exitFullscreen())

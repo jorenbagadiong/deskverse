@@ -40,7 +40,7 @@ export type Movement =
   /** Stopped mid-corridor by the user. */
   | { kind: "stopped"; point: Vec3; edge: readonly [string, string] }
 
-/** What the body is doing (drives the 3D pose); separate from task status. */
+/** What the body is doing (drives the sprite animation); separate from task status. */
 export type Activity =
   | "at-desk"
   | "walking"
@@ -48,6 +48,10 @@ export type Activity =
   | "resting"
   | "gaming"
   | "meeting"
+  | "window"
+  | "water-break"
+  | "chatting"
+  | "at-inbox"
   | "standing"
 
 /** Where a walking employee actually is, read from the scene at dispatch time. */
@@ -66,6 +70,10 @@ export function activityOf(m: Movement): Activity {
   if (spot === "lounge") return "resting"
   if (spot === "gaming") return "gaming"
   if (spot === "meeting") return "meeting"
+  if (spot === "window") return "window"
+  if (spot === "cooler") return "water-break"
+  if (spot === "visit") return "chatting"
+  if (spot === "inbox") return "at-inbox"
   return "standing"
 }
 
@@ -76,13 +84,18 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   resting: "Resting",
   gaming: "At a gaming station",
   meeting: "In the meeting room",
+  window: "Looking out the window",
+  "water-break": "At the water cooler",
+  chatting: "Chatting with a colleague",
+  "at-inbox": "Waiting at the inbox",
   standing: "Standing",
 }
 
-/** Room for a point, with the corridor counted as part of the Operations Room. */
+/** Room for a point; the hallway counts as Operations. */
 const roomName = (x: number, z: number) => {
   const room = roomAt(x, z)
-  return room ? ROOMS[room].name : "Office"
+  if (!room) return "Office"
+  return room === "operations" ? "Hallway" : ROOMS[room].name
 }
 
 /** Human-readable location, e.g. "Walking to the pantry" or "Pantry · counter". */
@@ -94,15 +107,23 @@ export function locationLabel(m: Movement): string {
   const node = getNode(m.node)
   switch (node.spot) {
     case "desk":
-      return "At workstation · Operations Room"
+      return `At workstation · ${roomName(node.x, node.z)}`
     case "pantry":
-      return "Pantry · coffee counter"
+      return "Pantry · coffee island"
     case "lounge":
       return "Gaming & Rest Lounge · sofa"
     case "gaming":
       return "Gaming & Rest Lounge · gaming station"
     case "meeting":
       return "Meeting Room · conference table"
+    case "window":
+      return "Hallway · window"
+    case "cooler":
+      return "Hallway · water cooler"
+    case "visit":
+      return `Visiting · ${roomName(node.x, node.z)}`
+    case "inbox":
+      return "Reception · approval inbox"
     default:
       return roomName(node.x, node.z)
   }
@@ -172,8 +193,11 @@ export function freeSpot(
   return spots.find((s) => !taken.has(s)) ?? null
 }
 
+/** What the movement buttons offer (free-roam spots are never buttons). */
+export type MoveChoice = "desk" | (typeof AWAY_DESTINATIONS)[number] | "stop"
+
 export type DestinationOption = {
-  kind: DestinationKind | "stop"
+  kind: MoveChoice
   label: string
   enabled: boolean
   /** Why it is disabled (also used as the accessible description). */
@@ -248,5 +272,12 @@ export function arrivalMessage(name: string, node: string): string {
   if (spot === "gaming") return `${name} sat down at a gaming station.`
   if (spot === "meeting") return `${name} took a seat in the meeting room.`
   if (spot === "desk") return `${name} is back at their workstation.`
+  if (spot === "window") return `${name} is looking out the window.`
+  if (spot === "cooler") return `${name} stopped by the water cooler.`
+  if (spot === "inbox") return `${name} is waiting at the reception inbox.`
+  if (spot === "visit") {
+    const host = node.slice("visit:".length)
+    return `${name} dropped by ${host[0].toUpperCase()}${host.slice(1)}'s office for a chat.`
+  }
   return `${name} stopped.`
 }

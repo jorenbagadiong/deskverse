@@ -9,12 +9,12 @@ open http://localhost:3000/brand).
 
 ## 1. Personality
 
-Deskverse is a futuristic AI automation office staffed by playful robot
-employees. Visual tone: **professional but playful**.
+Deskverse is a futuristic AI automation office staffed by playful chibi
+office workers. Visual tone: **professional but playful**.
 
 - The dashboard is calm, dense and trustworthy, like a serious SaaS tool.
-- Personality comes from the robot team, small motion details and warm accent
-  highlights, never from clutter.
+- Personality comes from the pixel-art team, small motion details and warm
+  accent highlights, never from clutter.
 - Dark is the default theme ("night shift in a glowing office"); light is a
   full equal, not an afterthought.
 
@@ -159,71 +159,82 @@ Sunken surfaces (`bg-surface-sunken`) have no shadow.
 Labels and descriptions live in `src/config/employee-status.ts`.
 `<StatusBadge>` renders the pill.
 
-## 8. 3D employees and Deskverse HQ
+## 8. The team and Deskverse HQ (pixel art)
 
-Implemented in DV-002 at `/office`: all seven employees in a two-story office.
-How it is built: [3d-office-architecture.md](3d-office-architecture.md).
+Implemented at `/office` (DV-002C replaced the DV-002 3D office): all seven
+employees in a 2D isometric pixel-art office. How it is built:
+[office-architecture.md](office-architecture.md).
 
 ### World: Deskverse HQ
 
-- A **premium miniature office** in an open-front isometric cutaway. Floor 1
-  (Creative Production) has an open atrium. Floor 2 (Operations & Automation)
-  is a mezzanine with glass railings, joined by a floating staircase.
+- A **miniature diorama office**, seen from one fixed isometric angle (2:1,
+  32×16 px floor tiles), floating on a base with visible thickness. No tall
+  outer walls.
+- **A private, glass-walled office for every employee**, in pipeline order
+  around a shared middle: Scout, Quill, Pixel and Vera along the back; the
+  Meeting Room, Pantry, Gaming & Rest Lounge and Reception (with the approval
+  inbox) in the middle; Ledger, Relay and Tempo along the front. A hallway ring
+  links every door: the handoff route.
+- **Walls are low glass partitions** with a white frame cap and one door each,
+  so nobody is ever hidden. Each door has a name plaque ("SCOUT · RESEARCH").
+- **Floors tell rooms apart:** warm beige hallway tiles, each private office
+  tinted from its owner's identity color with a matching rug, carpet in the
+  meeting room, light tiles in the pantry, wood in the lounge.
 - **Professional first, never neon-heavy.** Glow is reserved for screens,
-  identity strips, edge lights and status. Warm details (wood, coffee bar,
-  amber downlights, plants) balance the teal and violet.
-- **Themes:** the room switches between a navy night office and a cool
-  blue-grey day office. Identity and status glows keep their bright values in
-  both themes.
-- **The characters stay the visual focus:** surfaces are calm and furniture is
-  rounded and quiet.
+  status lights and bubbles. Warm wood, plants and coffee balance the teal and
+  violet.
+- **Themes:** a warm day office and a navy night office, from the same pixels
+  (palette swap).
 
-### Characters: collectible-toy robots
+### Characters: chibi office workers
 
-- **Proportions (one shared rig):** an oversized head (~45% of height), a
-  compact egg-shaped body, two-joint arms with mitten hands, and stubby legs
-  with colored toy feet.
-- **Face:** a glossy dark screen (with an identity-colored bezel on boxy heads)
-  showing digital eyes, a mouth and soft cheek blush. Expressions change with
-  status, so the face is the main emotional channel and must stay visible from
-  the office camera.
-- **Materials:** clear-coated white plastic shells, painted identity accents,
-  and unlit glowing eyes. No textures.
-- **Distinct silhouettes:** each employee differs in head shape, headgear,
-  chest accessory and build, not only color (enforced by tests).
-- **Identity colors** are `--identity-*` tokens: a bright value for 3D and dark
-  UI, and a darker, text-safe value for light UI (WCAG AA, tested).
+- **Proportions (one shared rig):** about 28×36 px; the head is about 45–50 %
+  of the height.
+- **Drawing rules:**
+  - a soft plum outline (`#2B2230`), never pure black;
+  - light from the upper left, shading on the right;
+  - small dot eyes with a white highlight, a small mouth and one blush pixel;
+  - real hairstyles, shirts with collars, and an oval shadow under the feet.
+- **Distinct silhouettes:** hairstyle, an accessory and a prop tell all seven
+  apart even when faces are tiny. Tests enforce seven different outlines, not
+  only colors.
+- **Identity colors** are `--identity-*` tokens: the bright value colors the
+  sprite outfits and screens; the darker, text-safe value is for light UI
+  (WCAG AA, tested).
+- **Directions:** four diagonals; SE and NE are drawn, SW and NW are mirrors.
 
-| Employee | Role           | Color token               | Head                  | Headgear                                  | Chest               | Personality                          |
-| -------- | -------------- | ------------------------- | --------------------- | ----------------------------------------- | ------------------- | ------------------------------------ |
-| Scout    | Research       | `--identity-scout` teal   | Soft rounded          | Explorer cap + headlamp, handheld scanner | Satchel             | Curious explorer (round eyes)        |
-| Quill    | Scriptwriting  | `--identity-quill` purple | Tall rounded          | Quill feather                             | Floating notebook   | Focused storyteller (half-lid eyes)  |
-| Pixel    | Video          | `--identity-pixel` orange | Wide screen           | Studio headset + camera                   | Film belt           | Expressive creative (big eyes, grin) |
-| Vera     | Quality Review | `--identity-vera` blue    | Soft rounded          | Inspector visor + antenna                 | Shield badge        | Observant inspector (narrow eyes)    |
-| Tempo    | Scheduling     | `--identity-tempo` violet | Orb, curved visor     | Alarm bells + orbiting hour ring          | Chest clock         | Calm organizer                       |
-| Relay    | Publishing     | `--identity-relay` coral  | Capsule, curved visor | Messenger wings + broadcast antenna       | Messenger bag       | Energetic messenger                  |
-| Ledger   | Analytics      | `--identity-ledger` gold  | Wide rounded          | Analyst glasses                           | Chest chart display | Analytical thinker (sturdy build)    |
+| Employee | Role           | Color token               | Silhouette                                  | Outfit                          | Prop      | Personality                         |
+| -------- | -------------- | ------------------------- | ------------------------------------------- | ------------------------------- | --------- | ----------------------------------- |
+| Scout    | Research       | `--identity-scout` teal   | Messy brown hair under a teal cap, backpack | Teal shirt                      | Magnifier | Curious explorer (round eyes)       |
+| Quill    | Scriptwriting  | `--identity-quill` purple | Long dark hair in a bun, glasses            | Purple top, white collar        | Notebook  | Focused storyteller (half-lid eyes) |
+| Pixel    | Video          | `--identity-pixel` orange | Messy dark hair, big headphones             | Orange shirt                    | Camera    | Expressive creative (pill eyes)     |
+| Vera     | Quality Review | `--identity-vera` blue    | Silver bun, glasses, lanyard badge          | Blue blazer over a white shirt  | Clipboard | Observant inspector (narrow eyes)   |
+| Tempo    | Scheduling     | `--identity-tempo` violet | Short dark hair with a quiff, wristwatch    | Violet top, white collar        | Planner   | Calm organizer                      |
+| Relay    | Publishing     | `--identity-relay` coral  | Ginger pigtails, messenger bag              | Coral top                       | Parcel    | Energetic messenger (round eyes)    |
+| Ledger   | Analytics      | `--identity-ledger` gold  | Neat grey hair, glasses                     | Gold vest, white shirt, red tie | Tablet    | Analytical thinker (pill eyes)      |
 
-### State visuals in 3D
+### State visuals
 
-| State     | Pose and motion                                                            | Face                        | Marker                 |
-| --------- | -------------------------------------------------------------------------- | --------------------------- | ---------------------- |
-| Idle      | Relaxed; occasional blink and glance                                       | Personality face            | none                   |
-| Working   | Role-specific loop (scan, type, edit, inspect, schedule, publish, analyze) | Focused                     | "•••" bubble           |
-| Waiting   | Turns to the viewer, raises a hand, short wave                             | Attentive "o"               | Hourglass bubble       |
-| Completed | One hop and spin with arms up, then relaxed                                | Happy ^ ^ and grin          | Check bubble           |
-| Failed    | Slumped, head tilted, short shake                                          | Sad slanted red eyes, frown | "!" bubble, red screen |
+| State     | Pose (animation)                             | Face               | Marker                        |
+| --------- | -------------------------------------------- | ------------------ | ----------------------------- |
+| Idle      | Sits at the desk breathing, or roams         | Personality face   | none                          |
+| Working   | Sits and types at the desk                   | Focused            | "•••" bubble, lit monitor     |
+| Waiting   | Faces the viewer, hand up (wave)             | Attentive "o"      | Hourglass bubble, amber light |
+| Completed | Short celebration (jump, arms up), then sits | Happy ^ ^ and grin | Check bubble, green light     |
+| Failed    | Slumped                                      | Sad eyes, frown    | "!" bubble, red monitor       |
+| Resting   | Dozes on the lounge sofa                     | Eyes closed        | "Z" bubble                    |
 
-Every 3D state also appears as a 2D `StatusBadge` in the UI, and all 3D motion
-respects `prefers-reduced-motion`.
+Every state also appears as a `StatusBadge` (icon and label) in the UI, so
+status is never color-only, and all animation respects
+`prefers-reduced-motion` (poses hold still, moves are instant).
 
 ### Asset licensing
 
-All 3D content is procedural code in this repository: no downloaded models,
-textures, fonts or HDR files. There is nothing third-party to attribute.
-If GLB models are added later, store them in the repository with their source
-and license recorded next to them (e.g. `public/models/LICENSES.md`), and only
-use assets with clear redistribution rights.
+Every pixel is drawn by code in this repository: sprites are indexed pixel
+maps in TypeScript, furniture is drawn with isometric primitives, and the
+plaque font is a 3×5 pixel font in code. There are no image files, models,
+texture packs or downloaded fonts in the office, so there is nothing
+third-party to attribute and the art can live in the public repository.
 
 ## 9. Ideas parked for later: customer demonstration mode
 
@@ -231,5 +242,5 @@ use assets with clear redistribution rights.
 the AI team run a scripted, offline scenario (e.g. research → script → review
 → publish) using static sample data, with guided captions, a reset button and
 no real integrations or accounts. It would reuse the status language,
-notification and progress patterns established here. Revisit after the 3D
-office (DV-002) exists.
+notification and progress patterns established here. The office's Demo mode
+(DV-002C) is a first step in that direction.

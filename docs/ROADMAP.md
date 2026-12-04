@@ -39,7 +39,7 @@ repeatable tasks.
 | AI                   | Optional local model through Ollama                  |
 | Video production     | Existing FFmpeg/FFprobe engine (Pixel Studio)        |
 | Media storage        | Private local filesystem                             |
-| Virtual office       | three.js and React Three Fiber                       |
+| Virtual office       | Canvas 2D pixel art drawn in code (DV-002C)          |
 | Testing              | Vitest, Playwright, real FFmpeg and PostgreSQL tests |
 
 Everything runs locally. No external AI subscription or cloud hosting is
@@ -68,7 +68,8 @@ approval required · one approved video per day._
 | Milestone              | Description                      | Status                                                                                                                                                        |
 | ---------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | DV-001                 | Brand and design system          | Complete                                                                                                                                                      |
-| DV-002 / DV-002B       | Interactive 3D office            | Implemented; further phases planned                                                                                                                           |
+| DV-002 / DV-002B       | Interactive 3D office            | Implemented, then replaced by the DV-002C pixel-art office                                                                                                    |
+| DV-002C Phase 1        | 2D pixel-art office              | Implemented (Demo mode); Phase 2 (Live mode) and Phase 3 (polish) planned                                                                                     |
 | DV-003A                | Pixel Studio foundation          | Complete                                                                                                                                                      |
 | DV-003B                | Real FFmpeg video rendering      | Complete                                                                                                                                                      |
 | DV-003C                | Voiceover and music              | Complete                                                                                                                                                      |
@@ -199,8 +200,8 @@ Publishing, Published and Failed.
   conversions, commissions, costs and campaign performance, from actual
   recorded data.
 - **DV-008B: Live Deskverse HQ.** Connect real worker-task events to the
-  existing 3D/2D office, with simulation clearly separated from live
-  operations.
+  existing pixel-art office (DV-002C Phase 2 starts this with a read-only Live
+  mode), with simulation clearly separated from live operations.
 
 _Acceptance:_ employee states reflect real persisted tasks, not invented
 progress.

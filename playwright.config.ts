@@ -62,7 +62,7 @@ export default defineConfig({
   testDir: "e2e",
   timeout: 90_000,
   expect: { timeout: 20_000 },
-  // WebGL scenes are GPU-heavy; keep parallelism modest. The database suite
+  // Keep parallelism modest (the office draws on a canvas). The database suite
   // runs one test at a time: its tests restart the shared server.
   workers: databaseTests ? 1 : 2,
   fullyParallel: false,
@@ -137,6 +137,15 @@ export default defineConfig({
           ? NOTHING
           : /tickets-mobile\.spec\.ts$/,
       ),
+    },
+    {
+      name: "tablet-768",
+      use: {
+        viewport: { width: 768, height: 1024 },
+        isMobile: true,
+        hasTouch: true,
+      },
+      ...only(/mobile\.spec/, NOTHING),
     },
     {
       name: "no-webgl",

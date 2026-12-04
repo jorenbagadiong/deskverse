@@ -1,8 +1,9 @@
 import type { EmployeeStatus } from "./employee-status"
 
 /**
- * Static roster of the planned Deskverse AI team.
- * Visual descriptions guide the future low-poly 3D models (DV-002);
+ * Static roster of the Deskverse AI team.
+ * Visual descriptions match the chibi pixel-art sprites (DV-002C,
+ * src/lib/office-sprites);
  * `sampleStatus` is demo data for the /brand showcase only.
  */
 export type Employee = {
@@ -23,8 +24,8 @@ export const employees: Employee[] = [
     name: "Scout",
     role: "Research",
     colorToken: "--identity-scout",
-    silhouette: "Compact rounded body with a tall periscope antenna.",
-    accessory: "Telescoping lens eye and a satchel of index cards.",
+    silhouette: "Messy brown hair under a teal cap, backpack straps.",
+    accessory: "A magnifier, and a teal shirt.",
     sampleStatus: "working",
     sampleTask: "Collecting sources for the weekly trend brief",
   },
@@ -33,8 +34,8 @@ export const employees: Employee[] = [
     name: "Quill",
     role: "Scriptwriting",
     colorToken: "--identity-quill",
-    silhouette: "Slim upright body with a single curved quill-shaped fin.",
-    accessory: "Floating holographic notepad.",
+    silhouette: "Long dark hair in a bun, glasses.",
+    accessory: "A notebook, and a purple top with a white collar.",
     sampleStatus: "waiting",
     sampleTask: "Script draft ready for approval",
   },
@@ -43,8 +44,8 @@ export const employees: Employee[] = [
     name: "Pixel",
     role: "Video Creator",
     colorToken: "--identity-pixel",
-    silhouette: "Boxy camera-shaped head on a short square body.",
-    accessory: "Clapperboard visor and shoulder-mounted light.",
+    silhouette: "Messy dark hair under big headphones.",
+    accessory: "A camera, and an orange shirt.",
     sampleStatus: "working",
     sampleTask: "Rendering the 30-second product teaser",
   },
@@ -53,8 +54,8 @@ export const employees: Employee[] = [
     name: "Vera",
     role: "Quality Review",
     colorToken: "--identity-vera",
-    silhouette: "Tall oval body with a wide visor band.",
-    accessory: "Magnifier monocle and checklist clipboard.",
+    silhouette: "Silver bun, glasses and a lanyard badge.",
+    accessory: "A clipboard, and a blue blazer over a white shirt.",
     sampleStatus: "idle",
     sampleTask: "Waiting for the next deliverable",
   },
@@ -63,8 +64,8 @@ export const employees: Employee[] = [
     name: "Tempo",
     role: "Scheduling",
     colorToken: "--identity-tempo",
-    silhouette: "Faceted orb head on a hovering base.",
-    accessory: "Orbiting hour ring and a clock-face chest.",
+    silhouette: "Short dark hair with a quiff, a wristwatch.",
+    accessory: "A planner, and a violet top with a white collar.",
     sampleStatus: "completed",
     sampleTask: "Published the content calendar for next week",
   },
@@ -73,8 +74,8 @@ export const employees: Employee[] = [
     name: "Relay",
     role: "Publishing",
     colorToken: "--identity-relay",
-    silhouette: "Streamlined forward-leaning body with twin antennae.",
-    accessory: "Delivery backpack with signal fins.",
+    silhouette: "Ginger pigtails and a messenger bag.",
+    accessory: "A parcel, and a coral top.",
     sampleStatus: "failed",
     sampleTask: "Upload rejected: missing thumbnail",
   },
@@ -83,8 +84,8 @@ export const employees: Employee[] = [
     name: "Ledger",
     role: "Analytics",
     colorToken: "--identity-ledger",
-    silhouette: "Wide, stable rectangular body like a filing cabinet.",
-    accessory: "Chest display showing a tiny live bar chart.",
+    silhouette: "Neat grey hair and glasses.",
+    accessory: "A tablet, and a gold vest over a white shirt with a red tie.",
     sampleStatus: "completed",
     sampleTask: "Compiled last week's engagement report",
   },

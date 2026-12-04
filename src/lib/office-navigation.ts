@@ -1,46 +1,65 @@
 /**
- * Walkable navigation for Deskverse HQ: one floor, four rooms, a hand-placed
- * waypoint graph and the furniture and partition footprints it routes around.
+ * Walkable navigation for Deskverse HQ (DV-002C): one floor of private
+ * offices and shared rooms around a hallway ring, as a hand-placed waypoint
+ * graph plus the wall and furniture footprints it routes around.
  *
- * Pure data and functions (no three.js, no React), so routes are
- * deterministic and unit-tested (tests/navigation.test.ts). The 3D scene only
- * samples `positionAt(route, distance)` each frame.
+ * Pure data and functions (no DOM), so routes are deterministic and
+ * unit-tested (tests/navigation.test.ts). The canvas only samples
+ * `positionAt(route, distance)` each frame.
  *
- * Coordinates are world units on the ground plane: x ∈ [-9, 9], z ∈ [-6.5, 6.5],
- * y = 0 everywhere (Vec3 keeps a y so positions plug straight into three.js).
+ * Coordinates are floor tiles: x ∈ [0, 28], z ∈ [0, 20], y = 0 (Vec3 keeps a
+ * y so positions stay 3-component). Furniture comes from office-layout.ts and
+ * rooms, walls and doors from config/office.ts.
  *
- * Layout (top view, +z toward the default camera):
- *
- *   z -6.5 ┌──────────────┬────────────┬───────────────┐
- *          │ Meeting Room │   Pantry   │ Gaming & Rest │
- *          │  (8 seats)   │ (3 spots)  │ Lounge (3+3)  │
- *   z -2.2 ├────door──────┴───door─────┴────door───────┤  glass partitions
- *          │  corridor z = -1.3                        │
- *          │  desks row 1: Scout Quill Pixel Vera      │  Operations Room
- *          │  aisle z = 2.3                            │
- *          │  desks row 2:   Tempo Relay Ledger        │
- *   z  6.5 └───────────────────────────────────────────┘
- *        x -9                                         9
+ *   z 0  ┌ SCOUT ┬ QUILL ┬ PIXEL ┬ VERA  ┐
+ *   z 5  └──d────┴──d────┴──d────┴──d────┘
+ *        ═══════════ hallway z = 6 ══════════╗
+ *   z 7  ┌MEETING┐┌PANTRY┐┌LOUNGE┐ hallway ┌──────┐
+ *        │8 seats││3 spts││3+3   │ x = 22  d RECEP│
+ *   z 13 └───────┘└──────┘└──────┘         └──────┘
+ *        ═══════════ hallway z = 14 ═════╝
+ *   z 15 ┌──d────┬──d────┬──d────┐
+ *   z 20 └LEDGER ┴ RELAY ┴ TEMPO ┘   coolers, printer, windows
  */
 import {
-  BACK_ROOMS_Z,
-  DESK_STAND_OFFSET_Z,
+  isBackRow,
   OFFICE_BOUNDS,
-  officeEmployees,
+  OFFICE_EMPLOYEE_IDS,
+  privateRoomBounds,
+  roomAt,
+  WALLED_ROOMS,
   type OfficeEmployeeId,
   type RoomId,
+  type WallSide,
 } from "@/config/office"
+
+import {
+  FURNITURE,
+  GAMING_X,
+  MEETING_CHAIRS,
+  PRIVATE_SEAT,
+  type Facing,
+} from "./office-layout"
 
 export type Vec3 = readonly [number, number, number]
 
-export type SpotKind = "desk" | "pantry" | "lounge" | "gaming" | "meeting"
+export type SpotKind =
+  | "desk"
+  | "pantry"
+  | "lounge"
+  | "gaming"
+  | "meeting"
+  | "window"
+  | "cooler"
+  | "visit"
+  | "inbox"
 
 export type NavNode = {
   id: string
   x: number
   y: number
   z: number
-  /** Facing when standing or sitting here (radians; 0 faces +z, the camera side). */
+  /** Facing when standing or sitting here (radians; 0 faces +z). */
   heading?: number
   /** Desks, counter spots and seats: the last step may enter that furniture. */
   spot?: SpotKind
@@ -50,7 +69,16 @@ export type DestinationKind = SpotKind
 
 /** Collision radius used to check that every corridor clears the furniture. */
 export const WALKER_RADIUS = 0.25
-export const WALK_SPEED = 1.25 // units per second
+/** Tiles per second. */
+export const WALK_SPEED = 1.8
+
+/** Heading (radians, 0 faces +z) for a facing. */
+export const HEADING: Record<Facing, number> = {
+  "+z": 0,
+  "+x": Math.PI / 2,
+  "-z": Math.PI,
+  "-x": -Math.PI / 2,
+}
 
 const n = (
   id: string,
@@ -59,117 +87,138 @@ const n = (
   extra: Partial<NavNode> = {},
 ): NavNode => ({ id, x, y: 0, z, ...extra })
 
-/** A seat node just in front of a chair or sofa cushion, facing like the seat. */
+/** A seat node just in front of a chair's center, facing like the seat. */
 const seat = (
   id: string,
   spot: SpotKind,
   x: number,
   z: number,
-  heading: number,
+  facing: Facing,
   inset = 0.08,
-): NavNode =>
-  n(id, x + Math.sin(heading) * inset, z + Math.cos(heading) * inset, {
+): NavNode => {
+  const heading = HEADING[facing]
+  return n(id, x + Math.sin(heading) * inset, z + Math.cos(heading) * inset, {
     heading,
     spot,
   })
-
-// ── Operations Room ───────────────────────────────────────────────────────────
-/** Corridor along the back rooms; also the aisle behind desk row 1. */
-export const CORRIDOR_Z = -1.3
-/** Aisle behind desk row 2. */
-export const ROW2_AISLE_Z = 2.3
-const aisleZ = (deskZ: number) => (deskZ < 2 ? CORRIDOR_Z : ROW2_AISLE_Z)
-
-const deskNodes = officeEmployees.map((e) =>
-  n(`desk:${e.id}`, e.desk[0], e.desk[1] + DESK_STAND_OFFSET_Z, {
-    heading: 0,
-    spot: "desk",
-  }),
-)
-/** Aisle point behind each desk (where the employee steps back to leave). */
-const deskAisles = officeEmployees.map((e) =>
-  n(`aisle:${e.id}`, e.desk[0], aisleZ(e.desk[1])),
-)
-
-// ── Meeting Room: conference table with eight chairs ──────────────────────────
-export const MEETING_TABLE = { x: -6, z: -4.35, width: 2.4, depth: 1.0 }
-/** Chair positions and facings (towards the table). */
-export const MEETING_CHAIRS: { x: number; z: number; heading: number }[] = [
-  ...[-6.85, -6.0, -5.15].map((x) => ({ x, z: -3.4, heading: Math.PI })),
-  ...[-6.85, -6.0, -5.15].map((x) => ({ x, z: -5.3, heading: 0 })),
-  { x: -7.65, z: -4.35, heading: Math.PI / 2 },
-  { x: -4.35, z: -4.35, heading: -Math.PI / 2 },
-]
-const MEETING_FRONT_Z = -2.75
-const MEETING_BACK_Z = -5.95
-const MEETING_WEST_X = -8.45
-const MEETING_EAST_X = -3.55
-/** Where each meeting chair is approached from (on the path around the table). */
-const meetingApproach = (i: number): [number, number] => {
-  const c = MEETING_CHAIRS[i]
-  if (i < 3) return [c.x, MEETING_FRONT_Z]
-  if (i < 6) return [c.x, MEETING_BACK_Z]
-  return [i === 6 ? MEETING_WEST_X : MEETING_EAST_X, c.z]
 }
 
-// ── Gaming & Rest Lounge ──────────────────────────────────────────────────────
-/** Gaming chairs (facing the screens on the back wall). */
-export const GAMING_CHAIRS = [3.5, 4.9, 6.3].map((x) => ({
-  x,
-  z: -5.2,
-  heading: Math.PI,
-}))
-const GAMING_AISLE_Z = -4.5
-export const LOUNGE_APPROACH_X = 7.75
+// ── Hallways ──────────────────────────────────────────────────────────────────
+/** Hallway centerlines. */
+export const HALL = { north: 6, south: 14, east: 22 } as const
 
+const doorX = (id: OfficeEmployeeId) => privateRoomBounds(id).x0 + 4.7
+const hallNode = (id: OfficeEmployeeId) => `hall:door-${id}`
+
+// ── Private offices ───────────────────────────────────────────────────────────
+function privateNodes(id: OfficeEmployeeId): NavNode[] {
+  const { x0, z0 } = privateRoomBounds(id)
+  const back = isBackRow(id)
+  const aisleZ = z0 + (back ? 4.0 : 1.0)
+  return [
+    n(`desk:${id}`, x0 + PRIVATE_SEAT.x, z0 + PRIVATE_SEAT.z, {
+      heading: HEADING["+x"],
+      spot: "desk",
+    }),
+    n(`aisle:${id}`, x0 + PRIVATE_SEAT.x, aisleZ),
+    n(`door:${id}`, doorX(id), aisleZ),
+    // A colleague dropping by stands here, facing the desk.
+    n(`visit:${id}`, doorX(id), z0 + (back ? 2.6 : 2.6), {
+      heading: HEADING["-x"],
+      spot: "visit",
+    }),
+    n(hallNode(id), doorX(id), back ? HALL.north : HALL.south),
+  ]
+}
+
+const privateEdges = (id: OfficeEmployeeId): [string, string][] => [
+  [`desk:${id}`, `aisle:${id}`],
+  [`aisle:${id}`, `door:${id}`],
+  [`door:${id}`, `visit:${id}`],
+  [`door:${id}`, hallNode(id)],
+]
+
+// ── Spots ─────────────────────────────────────────────────────────────────────
 export const PANTRY_SPOTS = ["pantry:1", "pantry:2", "pantry:3"] as const
 export const LOUNGE_SPOTS = ["lounge:1", "lounge:2", "lounge:3"] as const
 export const GAMING_SPOTS = ["gaming:1", "gaming:2", "gaming:3"] as const
 export const MEETING_SPOTS = MEETING_CHAIRS.map((_, i) => `meeting:${i + 1}`)
+export const WINDOW_SPOTS = ["window:1", "window:2"] as const
+export const COOLER_SPOTS = ["cooler:1", "cooler:2"] as const
+export const INBOX_SPOTS = ["inbox:1", "inbox:2"] as const
+export const VISIT_SPOTS = OFFICE_EMPLOYEE_IDS.map((id) => `visit:${id}`)
+
+/** Meeting Room path around the table. */
+const MEET = { north: 8.0, south: 12.1, west: 0.6, east: 6.5 } as const
+const meetingApproach = (i: number): [number, number] => {
+  const c = MEETING_CHAIRS[i]
+  if (c.facing === "+z") return [c.x, MEET.north]
+  if (c.facing === "-z") return [c.x, MEET.south]
+  return [c.facing === "+x" ? MEET.west : MEET.east, c.z]
+}
+
+/** Lounge seats: two sofa cushions and the armchair. */
+const SOFA_X = 14.45
+const LOUNGE_APPROACH_X = 15.45
 
 export const NAV_NODES: NavNode[] = [
-  ...deskNodes,
-  ...deskAisles,
-  // Corridor (row 1 aisle) and the passages to row 2
-  n("ops:corridor-west", -8.3, CORRIDOR_Z),
-  n("ops:corridor-1", -4.2, CORRIDOR_Z),
-  n("ops:corridor-2", 0, CORRIDOR_Z),
-  n("ops:corridor-3", 4.2, CORRIDOR_Z),
-  n("ops:corridor-east", 8.3, CORRIDOR_Z),
-  n("ops:row2-west", -8.3, ROW2_AISLE_Z),
-  n("ops:row2-east", 8.3, ROW2_AISLE_Z),
-  // Meeting Room: a path around the table, entered by the door at x = -4.2
-  n("meet:front-west", MEETING_WEST_X, MEETING_FRONT_Z),
-  n("meet:door", -4.2, MEETING_FRONT_Z),
-  n("meet:front-east", MEETING_EAST_X, MEETING_FRONT_Z),
-  n("meet:back-west", MEETING_WEST_X, MEETING_BACK_Z),
-  n("meet:back-east", MEETING_EAST_X, MEETING_BACK_Z),
+  ...OFFICE_EMPLOYEE_IDS.flatMap(privateNodes),
+
+  // North hallway (back-row doors, middle-room doors, the east hallway)
+  n("hall:north-west", 1.0, HALL.north),
+  n("hall:meeting", 6.3, HALL.north),
+  n("hall:pantry", 9.7, HALL.north),
+  n("hall:lounge", 15.3, HALL.north),
+  n("hall:north-east-corner", HALL.east, HALL.north),
+  n("hall:north-east", 27.0, HALL.north),
+  // East hallway down past reception
+  n("hall:reception", HALL.east, 11.5),
+  n("hall:south-east-corner", HALL.east, HALL.south),
+  // South hallway (front-row doors)
+  n("hall:south-west", 1.0, HALL.south),
+  // Open corners: water coolers, printer, windows
+  n("hall:corner-1", HALL.east, 17.0),
+  n("hall:corner-2", 25.0, 17.0),
+  n("window:1", 0.55, HALL.north, { heading: HEADING["-x"], spot: "window" }),
+  n("window:2", 0.55, HALL.south, { heading: HEADING["-x"], spot: "window" }),
+  n("cooler:1", 26.3, 7.5, { heading: HEADING["+x"], spot: "cooler" }),
+  n("cooler:2", 26.2, 17.0, { heading: HEADING["+x"], spot: "cooler" }),
+
+  // Meeting Room
+  n("meet:door", MEET.east, MEET.north),
+  n("meet:north-west", MEET.west, MEET.north),
+  n("meet:south-west", MEET.west, MEET.south),
+  n("meet:south-east", MEET.east, MEET.south),
   ...MEETING_CHAIRS.map((_, i) => {
     const [x, z] = meetingApproach(i)
     return n(`meet:approach-${i + 1}`, x, z)
   }),
   ...MEETING_CHAIRS.map((c, i) =>
-    seat(`meeting:${i + 1}`, "meeting", c.x, c.z, c.heading),
+    seat(`meeting:${i + 1}`, "meeting", c.x, c.z, c.facing),
   ),
-  // Pantry (door at x = 0): counter spots and the high table
-  n("pantry:hub", 0, -4.1),
-  n("pantry:1", -0.5, -5.05, { heading: Math.PI, spot: "pantry" }),
-  n("pantry:2", 0.7, -5.05, { heading: Math.PI, spot: "pantry" }),
-  n("pantry:3", 0.8, -4.0, { heading: Math.PI / 2, spot: "pantry" }),
-  // Gaming & Rest Lounge (door at x = 4.2)
-  n("lounge:hub", 4.2, -3.3),
-  ...GAMING_CHAIRS.map((c, i) =>
-    n(`lounge:game-aisle-${i + 1}`, c.x, GAMING_AISLE_Z),
-  ),
-  ...GAMING_CHAIRS.map((c, i) =>
-    seat(`gaming:${i + 1}`, "gaming", c.x, c.z, c.heading),
-  ),
-  n("lounge:seat-2-approach", LOUNGE_APPROACH_X, -3.35),
-  n("lounge:seat-1-approach", LOUNGE_APPROACH_X, -3.95),
-  n("lounge:seat-3-approach", LOUNGE_APPROACH_X, -5.3),
-  n("lounge:1", 8.25, -3.95, { heading: -Math.PI / 2, spot: "lounge" }),
-  n("lounge:2", 8.25, -3.35, { heading: -Math.PI / 2, spot: "lounge" }),
-  n("lounge:3", 8.3, -5.3, { heading: -Math.PI / 2, spot: "lounge" }),
+
+  // Pantry
+  n("pantry:hub", 9.7, 8.3),
+  n("pantry:aisle", 9.7, 10.75),
+  n("pantry:1", 11.0, 10.75, { heading: HEADING["-z"], spot: "pantry" }),
+  n("pantry:2", 12.0, 10.75, { heading: HEADING["-z"], spot: "pantry" }),
+  n("pantry:3", 11.9, 11.85, { heading: HEADING["+x"], spot: "pantry" }),
+
+  // Gaming & Rest Lounge
+  n("lounge:hub", 15.3, 9.2),
+  ...GAMING_X.map((x, i) => n(`lounge:game-aisle-${i + 1}`, x, 9.2)),
+  ...GAMING_X.map((x, i) => seat(`gaming:${i + 1}`, "gaming", x, 8.4, "-z")),
+  n("lounge:approach-1", LOUNGE_APPROACH_X, 10.45),
+  n("lounge:approach-2", LOUNGE_APPROACH_X, 11.35),
+  n("lounge:approach-3", 17.6, 12.1),
+  seat("lounge:1", "lounge", SOFA_X, 10.45, "+x"),
+  seat("lounge:2", "lounge", SOFA_X, 11.35, "+x"),
+  seat("lounge:3", "lounge", 17.6, 10.9, "-x"),
+
+  // Reception
+  n("reception:hub", 23.8, 11.5),
+  n("inbox:1", 24.0, 9.6, { heading: HEADING["+x"], spot: "inbox" }),
+  n("inbox:2", 24.0, 13.4, { heading: HEADING["+x"], spot: "inbox" }),
 ]
 
 const chain = (ids: string[]): [string, string][] =>
@@ -177,194 +226,172 @@ const chain = (ids: string[]): [string, string][] =>
 
 /** Undirected corridors. Every edge is checked against OBSTACLES in tests. */
 export const NAV_EDGES: [string, string][] = [
-  ...officeEmployees.map(
-    (e) => [`desk:${e.id}`, `aisle:${e.id}`] as [string, string],
-  ),
-  // Corridor west → east (row 1 desks open onto it)
+  ...OFFICE_EMPLOYEE_IDS.flatMap(privateEdges),
+  // North hallway, west → east
   ...chain([
-    "ops:corridor-west",
-    "aisle:scout",
-    "ops:corridor-1",
-    "aisle:quill",
-    "ops:corridor-2",
-    "aisle:pixel",
-    "ops:corridor-3",
-    "aisle:vera",
-    "ops:corridor-east",
+    "hall:north-west",
+    hallNode("scout"),
+    "hall:meeting",
+    "hall:pantry",
+    hallNode("quill"),
+    "hall:lounge",
+    hallNode("pixel"),
+    "hall:north-east-corner",
+    hallNode("vera"),
+    "hall:north-east",
   ]),
-  // Row 2 aisle west → east
+  ["hall:north-west", "window:1"],
+  [hallNode("vera"), "cooler:1"],
+  // East hallway, north → south
   ...chain([
-    "ops:row2-west",
-    "aisle:tempo",
-    "aisle:relay",
-    "aisle:ledger",
-    "ops:row2-east",
+    "hall:north-east-corner",
+    "hall:reception",
+    "hall:south-east-corner",
   ]),
-  // Passages between the row 1 desks
-  ["ops:corridor-west", "ops:row2-west"],
-  ["ops:corridor-1", "aisle:tempo"],
-  ["ops:corridor-2", "aisle:relay"],
-  ["ops:corridor-3", "aisle:ledger"],
-  ["ops:corridor-east", "ops:row2-east"],
-  // Meeting Room
-  ["ops:corridor-1", "meet:door"],
+  // South hallway, west → east
   ...chain([
-    "meet:front-west",
-    "meet:approach-1",
-    "meet:approach-2",
-    "meet:approach-3",
+    "hall:south-west",
+    hallNode("ledger"),
+    hallNode("relay"),
+    hallNode("tempo"),
+    "hall:south-east-corner",
+  ]),
+  ["hall:south-west", "window:2"],
+  // Open south-east corner
+  ...chain([
+    "hall:south-east-corner",
+    "hall:corner-1",
+    "hall:corner-2",
+    "cooler:2",
+  ]),
+  // Meeting Room: in through the door, round the table
+  ["hall:meeting", "meet:door"],
+  ...chain([
     "meet:door",
-    "meet:front-east",
-  ]),
-  ...chain([
-    "meet:back-west",
+    "meet:approach-3",
+    "meet:approach-2",
+    "meet:approach-1",
+    "meet:north-west",
+    "meet:approach-7",
+    "meet:south-west",
     "meet:approach-4",
     "meet:approach-5",
     "meet:approach-6",
-    "meet:back-east",
+    "meet:south-east",
+    "meet:approach-8",
+    "meet:door",
   ]),
-  ...chain(["meet:front-west", "meet:approach-7", "meet:back-west"]),
-  ...chain(["meet:front-east", "meet:approach-8", "meet:back-east"]),
   ...MEETING_CHAIRS.map(
     (_, i) =>
       [`meet:approach-${i + 1}`, `meeting:${i + 1}`] as [string, string],
   ),
   // Pantry
-  ["ops:corridor-2", "pantry:hub"],
-  ["pantry:hub", "pantry:1"],
-  ["pantry:hub", "pantry:2"],
-  ["pantry:hub", "pantry:3"],
-  // Gaming & Rest Lounge
-  ["ops:corridor-3", "lounge:hub"],
-  ["lounge:hub", "lounge:game-aisle-2"],
+  ["hall:pantry", "pantry:hub"],
+  ["pantry:hub", "pantry:aisle"],
+  ["pantry:aisle", "pantry:1"],
+  ["pantry:1", "pantry:2"],
+  ["pantry:aisle", "pantry:3"],
+  // Lounge
+  ["hall:lounge", "lounge:hub"],
   ...chain([
+    "lounge:hub",
     "lounge:game-aisle-1",
     "lounge:game-aisle-2",
     "lounge:game-aisle-3",
   ]),
-  ...GAMING_CHAIRS.map(
+  ...GAMING_X.map(
     (_, i) =>
       [`lounge:game-aisle-${i + 1}`, `gaming:${i + 1}`] as [string, string],
   ),
-  ["lounge:hub", "lounge:seat-2-approach"],
-  ["lounge:seat-2-approach", "lounge:seat-1-approach"],
-  ["lounge:seat-1-approach", "lounge:seat-3-approach"],
-  ["lounge:seat-1-approach", "lounge:1"],
-  ["lounge:seat-2-approach", "lounge:2"],
-  ["lounge:seat-3-approach", "lounge:3"],
+  ["lounge:hub", "lounge:approach-1"],
+  ["lounge:approach-1", "lounge:approach-2"],
+  ["lounge:approach-2", "lounge:approach-3"],
+  ["lounge:approach-1", "lounge:1"],
+  ["lounge:approach-2", "lounge:2"],
+  ["lounge:approach-3", "lounge:3"],
+  // Reception
+  ["hall:reception", "reception:hub"],
+  ["reception:hub", "inbox:1"],
+  ["reception:hub", "inbox:2"],
 ]
+
+// ── Obstacles ─────────────────────────────────────────────────────────────────
 
 export type Obstacle = {
   name: string
-  /** Seat nodes allowed to step into this piece (sitting down on it). */
+  /** Seat nodes allowed to step into this piece (sitting down). */
   seats?: readonly string[]
 } & (
   | { kind: "rect"; x0: number; x1: number; z0: number; z1: number }
   | { kind: "circle"; x: number; z: number; r: number }
 )
 
-const rect = (
-  name: string,
-  x0: number,
-  x1: number,
-  z0: number,
-  z1: number,
-  seats?: readonly string[],
-): Obstacle => ({ name, kind: "rect", x0, x1, z0, z1, seats })
-const circle = (
-  name: string,
-  x: number,
-  z: number,
-  r: number,
-  seats?: readonly string[],
-): Obstacle => ({ name, kind: "circle", x, z, r, seats })
-
 const WALL_HALF = 0.05
-/** Doorways in the back-room partition (x ranges). */
-export const DOORWAYS: { room: RoomId; x0: number; x1: number }[] = [
-  { room: "meeting", x0: -4.85, x1: -3.55 },
-  { room: "pantry", x0: -0.65, x1: 0.65 },
-  { room: "lounge", x0: 3.55, x1: 4.85 },
-]
 
-/** Glass partitions between the rooms (segments of [x0, z0] → [x1, z1]). */
-export const PARTITIONS: { from: [number, number]; to: [number, number] }[] = [
-  // Front wall of the back rooms, with the three doorways
-  {
-    from: [OFFICE_BOUNDS.x0, BACK_ROOMS_Z],
-    to: [DOORWAYS[0].x0, BACK_ROOMS_Z],
-  },
-  { from: [DOORWAYS[0].x1, BACK_ROOMS_Z], to: [DOORWAYS[1].x0, BACK_ROOMS_Z] },
-  { from: [DOORWAYS[1].x1, BACK_ROOMS_Z], to: [DOORWAYS[2].x0, BACK_ROOMS_Z] },
-  {
-    from: [DOORWAYS[2].x1, BACK_ROOMS_Z],
-    to: [OFFICE_BOUNDS.x1, BACK_ROOMS_Z],
-  },
-  // Between Meeting Room | Pantry | Lounge
-  { from: [-3, OFFICE_BOUNDS.z0], to: [-3, BACK_ROOMS_Z] },
-  { from: [2.5, OFFICE_BOUNDS.z0], to: [2.5, BACK_ROOMS_Z] },
-]
+/** A wall segment of a room, from [x0, z0] to [x1, z1]. */
+export type WallSegment = {
+  room: RoomId
+  side: WallSide
+  from: [number, number]
+  to: [number, number]
+}
 
-const partitionObstacles = PARTITIONS.map(({ from, to }, i) =>
-  rect(
-    `wall-${i + 1}`,
-    Math.min(from[0], to[0]) - WALL_HALF,
-    Math.max(from[0], to[0]) + WALL_HALF,
-    Math.min(from[1], to[1]) - WALL_HALF,
-    Math.max(from[1], to[1]) + WALL_HALF,
-  ),
-)
+/** Glass walls of every walled room, split around its door. */
+export function wallSegments(): WallSegment[] {
+  const segments: WallSegment[] = []
+  for (const room of WALLED_ROOMS) {
+    const { x0, x1, z0, z1 } = room.bounds
+    const sides = [
+      { side: "north" as const, from: [x0, z0], to: [x1, z0], axis: "x" },
+      { side: "south" as const, from: [x0, z1], to: [x1, z1], axis: "x" },
+      { side: "west" as const, from: [x0, z0], to: [x0, z1], axis: "z" },
+      { side: "east" as const, from: [x1, z0], to: [x1, z1], axis: "z" },
+    ] as const
+    for (const { side, from, to, axis } of sides) {
+      const door = room.door?.wall === side ? room.door : null
+      const pieces: [number, number][] = door
+        ? [
+            [axis === "x" ? from[0] : from[1], door.from],
+            [door.to, axis === "x" ? to[0] : to[1]],
+          ]
+        : [[axis === "x" ? from[0] : from[1], axis === "x" ? to[0] : to[1]]]
+      for (const [a, b] of pieces) {
+        if (b - a < 1e-6) continue
+        segments.push({
+          room: room.id,
+          side,
+          from: axis === "x" ? [a, from[1]] : [from[0], a],
+          to: axis === "x" ? [b, from[1]] : [from[0], b],
+        })
+      }
+    }
+  }
+  return segments
+}
 
-/** Furniture footprints (from building.tsx / furniture.tsx / workstation.tsx). */
+export const WALLS = wallSegments()
+
 export const OBSTACLES: Obstacle[] = [
-  ...partitionObstacles,
-  ...officeEmployees.map((e) =>
-    rect(
-      `desk:${e.id}`,
-      e.desk[0] - 0.85,
-      e.desk[0] + 0.85,
-      e.desk[1] - 0.39,
-      e.desk[1] + 0.39,
-    ),
-  ),
-  // Operations Room
-  rect("reception", 5.45, 7.75, 5.4, 6.0),
-  circle("plant-front-west", -8.45, 5.95, 0.32),
-  circle("plant-front-east", 8.55, 4.6, 0.28),
-  // Meeting Room
-  rect(
-    "meeting-table",
-    MEETING_TABLE.x - MEETING_TABLE.width / 2,
-    MEETING_TABLE.x + MEETING_TABLE.width / 2,
-    MEETING_TABLE.z - MEETING_TABLE.depth / 2,
-    MEETING_TABLE.z + MEETING_TABLE.depth / 2,
-  ),
-  ...MEETING_CHAIRS.map((c, i) =>
-    circle(`meeting-chair-${i + 1}`, c.x, c.z, 0.25, [`meeting:${i + 1}`]),
-  ),
-  // Pantry
-  rect("pantry-counter", -1.15, 1.55, -6.25, -5.55),
-  rect("pantry-fridge", 1.55, 2.35, -6.25, -5.5),
-  circle("pantry-table", 1.5, -4.0, 0.4),
-  circle("pantry-stools", 2.05, -4.0, 0.5),
-  circle("plant-pantry", -2.5, -6.0, 0.3),
-  // Gaming & Rest Lounge
-  ...GAMING_CHAIRS.map((c, i) =>
-    rect(`gaming-desk-${i + 1}`, c.x - 0.5, c.x + 0.5, -6.3, -5.7),
-  ),
-  ...GAMING_CHAIRS.map((c, i) =>
-    circle(`gaming-chair-${i + 1}`, c.x, c.z, 0.25, [`gaming:${i + 1}`]),
-  ),
-  rect("lounge-sofa", 8.07, 8.75, -4.4, -2.9, ["lounge:1", "lounge:2"]),
-  rect("lounge-chair", 8.05, 8.75, -5.65, -4.95, ["lounge:3"]),
-  circle("lounge-table", 7.0, -4.0, 0.3),
-  circle("lounge-side-table", 8.5, -4.68, 0.16),
-  circle("lounge-lamp", 8.55, -2.78, 0.14),
-  circle("plant-lounge-door", 2.95, -2.65, 0.3),
-  circle("plant-lounge-back", 8.6, -6.1, 0.3),
+  ...WALLS.map((w, i): Obstacle => ({
+    name: `wall:${w.room}:${w.side}:${i}`,
+    kind: "rect",
+    x0: Math.min(w.from[0], w.to[0]) - WALL_HALF,
+    x1: Math.max(w.from[0], w.to[0]) + WALL_HALF,
+    z0: Math.min(w.from[1], w.to[1]) - WALL_HALF,
+    z1: Math.max(w.from[1], w.to[1]) + WALL_HALF,
+  })),
+  ...FURNITURE.filter((f) => f.solid).map((f): Obstacle => ({
+    name: f.id,
+    kind: "rect",
+    x0: f.x,
+    x1: f.x + f.w,
+    z0: f.z,
+    z1: f.z + f.d,
+    seats: f.seats,
+  })),
 ]
 
-/** Walkable bounds: inside the back and left walls and the open front/right edges. */
+/** Walkable bounds: the floor, minus a small margin at its edges. */
 export const WALKABLE_BOUNDS = {
   x0: OFFICE_BOUNDS.x0 + 0.1,
   x1: OFFICE_BOUNDS.x1 - 0.1,
@@ -542,6 +569,7 @@ export const routeDuration = (route: Route) => route.total / WALK_SPEED
 
 export const deskNode = (id: OfficeEmployeeId) => `desk:${id}`
 
+/** Free spots of a kind, in preference order (visits start with the next office). */
 export function spotsFor(
   kind: DestinationKind,
   id: OfficeEmployeeId,
@@ -557,6 +585,17 @@ export function spotsFor(
       return GAMING_SPOTS
     case "meeting":
       return MEETING_SPOTS
+    case "window":
+      return WINDOW_SPOTS
+    case "cooler":
+      return COOLER_SPOTS
+    case "inbox":
+      return INBOX_SPOTS
+    case "visit": {
+      // Never your own office; start with the next colleague in pipeline order.
+      const i = OFFICE_EMPLOYEE_IDS.indexOf(id)
+      return [...VISIT_SPOTS.slice(i + 1), ...VISIT_SPOTS.slice(0, i)]
+    }
   }
 }
 
@@ -566,13 +605,14 @@ export const DESTINATION_LABEL: Record<DestinationKind, string> = {
   lounge: "lounge",
   gaming: "gaming stations",
   meeting: "meeting room",
+  window: "window",
+  cooler: "water cooler",
+  visit: "a colleague's office",
+  inbox: "reception inbox",
 }
 
-/** The room each kind of destination is in. */
-export const DESTINATION_ROOM: Record<DestinationKind, RoomId> = {
-  desk: "operations",
-  pantry: "pantry",
-  lounge: "lounge",
-  gaming: "lounge",
-  meeting: "meeting",
+/** The room a navigation node is in. */
+export function roomOfNode(id: string): RoomId | null {
+  const node = getNode(id)
+  return roomAt(node.x, node.z)
 }

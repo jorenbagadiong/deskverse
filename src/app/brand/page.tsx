@@ -63,7 +63,8 @@ export default function BrandPage() {
           <h1 className="text-headline sm:text-display">Brand system</h1>
           <p className="max-w-2xl text-lg text-muted-foreground">
             Tokens, components and motion for {brand.name}: a professional
-            automation dashboard with a playful robot workforce.
+            automation dashboard with a playful team of pixel-art office
+            workers.
           </p>
         </div>
         {brand.provisional ? (
@@ -101,7 +102,7 @@ export default function BrandPage() {
         id="logo"
         eyebrow="Identity"
         title="Logo & wordmark"
-        description="A robot visor peeking through an office portal that sits on a desk. Chunky geometry keeps it legible at 16px; every color is a theme token."
+        description="A visor peeking through an office portal that sits on a desk. Chunky geometry keeps it legible at 16px; every color is a theme token."
       >
         <div className="flex flex-col gap-6">
           <div className="rounded-2xl bg-surface p-6 ring-1 ring-border sm:p-10">
@@ -467,9 +468,9 @@ export default function BrandPage() {
       {/* Team */}
       <Section
         id="team"
-        eyebrow="Coming in DV-002"
+        eyebrow="In the office since DV-002C"
         title="The AI team"
-        description="Seven specialists that will become friendly low-poly 3D robots in the virtual office. These 2D cards are placeholders; see docs/brand-guidelines.md for the 3D visual direction."
+        description="Seven specialists, drawn as chibi pixel-art office workers with their own private offices. The portraits come from the same sprite layers as the office; see docs/brand-guidelines.md for the character direction."
       >
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {employees.map((employee) => (

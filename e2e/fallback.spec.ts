@@ -1,39 +1,57 @@
-import { expect, officeView, SEVEN, setDirectState, test } from "./fixtures"
+import {
+  expect,
+  member,
+  officeView,
+  openOffice,
+  SEVEN,
+  setDirectState,
+  test,
+} from "./fixtures"
 
-/** Runs in the "no-webgl" project: Chrome launched with WebGL disabled. */
-test.describe("WebGL unavailable", () => {
-  test("shows the single-floor plan with all four rooms, fully operable", async ({
+/**
+ * Runs in the "no-webgl" project: Chrome launched with WebGL and the GPU
+ * disabled. The 2D office needs neither: it draws with the Canvas 2D API.
+ */
+test.describe("without WebGL or a GPU", () => {
+  test("still draws the office and stays fully operable", async ({ page }) => {
+    await openOffice(page)
+    await expect(officeView(page).locator("[data-nameplate]")).toHaveCount(7)
+    await member(page, "Tempo").click()
+    await expect(
+      officeView(page).locator("[data-status-card]"),
+    ).toHaveAttribute("data-status-card", "tempo")
+  })
+
+  test("the floor plan view lists every room with one button per employee", async ({
     page,
   }) => {
-    await page.goto("/office")
-    await expect(page.getByText(/doesn't support WebGL/)).toBeVisible()
-    await expect(page.locator("canvas")).toHaveCount(0)
+    await openOffice(page)
+    await page.getByRole("radio", { name: "Floor plan" }).click()
     for (const room of [
-      "Operations Room",
+      "Scout's office",
+      "Meeting Room",
       "Pantry",
       "Gaming & Rest Lounge",
-      "Meeting Room",
+      "Reception",
+      "Tempo's office",
     ])
       await expect(
         page.getByRole("heading", { level: 3, name: new RegExp(`^${room}`) }),
       ).toBeVisible()
-
-    // One button per desk (the viewport also has a Fullscreen button).
-    const deskButtons = officeView(page)
-      .getByRole("listitem")
-      .getByRole("button")
+    const deskButtons = officeView(page).locator(
+      'section[aria-labelledby^="map-room-"] button',
+    )
     await expect(deskButtons).toHaveCount(7)
-
     for (const name of SEVEN) {
       await officeView(page)
-        .getByRole("button", { name: new RegExp(name) })
+        .getByRole("button", { name: new RegExp(`^${name}`) })
         .click()
       await expect(page.locator("#employee-details-title")).toHaveText(name)
     }
     await setDirectState(page, "Failed")
     await expect(page.locator("[data-status-badge]")).toHaveText("Failed")
     await expect(
-      officeView(page).getByRole("button", { name: /Ledger/ }),
+      officeView(page).getByRole("button", { name: /^Ledger/ }),
     ).toContainText("Failed")
   })
 })

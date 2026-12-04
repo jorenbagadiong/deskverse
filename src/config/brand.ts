@@ -10,7 +10,7 @@ export const brand = {
   name: "Deskverse",
   tagline: "Your AI automation office",
   description:
-    "A futuristic AI automation office: a professional dashboard paired with a playful virtual workplace staffed by robot employees.",
+    "A futuristic AI automation office: a professional dashboard paired with a playful pixel-art workplace staffed by chibi office workers.",
   /** Shown as a warning badge wherever the brand is showcased. */
   provisional: true,
   repositoryUrl: "https://github.com/jorenbagadiong/deskverse",

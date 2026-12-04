@@ -2,6 +2,15 @@
 
 _Recorded at the DV-003A checkpoint and re-confirmed at DV-003B, DV-003C, DV-003D1, DV-003D2, DV-003D3, DV-004A, DV-004B, DV-004C, DV-005A and DV-005B (2026-11-22)._
 
+> **Update, DV-002C (2026-12-04):** the 3D office is gone. The office now
+> draws pixel art with the Canvas 2D API and needs neither WebGL nor a GPU, so
+> the cause recorded below (Chromium's software-WebGL deprecation warning)
+> can no longer occur. The office specs were rewritten for the 2D office, not
+> skipped. Locally (macOS, Chrome) they pass at every viewport, including the
+> `no-webgl` profile (`--disable-3d-apis --disable-webgl --disable-gpu`). They
+> have not been re-run in GPU-less WSL yet; the history below is kept as a
+> record.
+
 ## Summary
 
 In WSL2 without a desktop Chrome, `E2E_CHANNEL=chromium yarn test:e2e` runs

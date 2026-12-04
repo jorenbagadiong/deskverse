@@ -1,7 +1,8 @@
 import {
-  clearInteractionState,
-  draws,
+  bodyPoint,
   expect,
+  member,
+  nameplate,
   noHorizontalOverflow,
   officeView,
   openOffice,
@@ -9,74 +10,142 @@ import {
   SEVEN,
   setDirectState,
   test,
+  trackExternalRequests,
   waitForCameraSettled,
-  waitForIdleScene,
 } from "./fixtures"
 
 const roomRadio = (name: (typeof ROOM_VIEWS)[number]) => ({
   name,
   exact: true,
 })
+const card = (page: import("@playwright/test").Page) =>
+  officeView(page).locator("[data-status-card]")
 
-test.describe("3D office (desktop)", () => {
-  test("renders the single-floor office with all seven employees", async ({
+test.describe("2D office (desktop)", () => {
+  test("renders the pixel office with all seven employees and their plaques", async ({
     page,
   }) => {
+    const external = trackExternalRequests(page)
     await openOffice(page)
-    const nameplates = officeView(page).locator("[aria-hidden='true'] span")
-    await expect(nameplates).toHaveCount(7)
-    await expect(nameplates).toHaveText([...SEVEN])
+    const plates = officeView(page).locator("[data-nameplate]")
+    await expect(plates).toHaveCount(7)
+    await expect(plates).toHaveText([...SEVEN])
     await expect(
       page.getByRole("radio", roomRadio("Entire office")),
     ).toBeChecked()
+    // Door plaques drawn in the canvas are also in the DOM.
+    const plaques = officeView(page).getByRole("list", {
+      name: "Rooms and door plaques",
+    })
+    await expect(plaques).toContainText("SCOUT · RESEARCH")
+    await expect(plaques).toContainText("LEDGER · ANALYTICS")
     expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(0)
+    // Local-first: nothing leaves this computer.
+    expect(external).toEqual([])
   })
 
-  test("selects each of the seven employees", async ({ page }) => {
+  test("selects each of the seven from the list, opening their status card", async ({
+    page,
+  }) => {
     await openOffice(page)
     for (const name of SEVEN) {
-      await page.getByRole("radio", { name: new RegExp(`^${name}`) }).click()
+      await member(page, name).click()
       await expect(page.locator("#employee-details-title")).toHaveText(name)
-      await expect(
-        page.getByRole("radio", roomRadio("Entire office")),
-      ).toBeChecked()
+      await expect(card(page)).toHaveAttribute(
+        "data-status-card",
+        name.toLowerCase(),
+      )
+      await expect(card(page).getByRole("heading", { level: 2 })).toHaveText(
+        name,
+      )
       await expect(
         page.locator("p[aria-live='polite'].sr-only").first(),
       ).toContainText(`${name}:`)
     }
   })
 
-  test("keyboard: arrow keys move through the whole team", async ({ page }) => {
+  test("keyboard: arrow keys move through the team, Enter opens the card", async ({
+    page,
+  }) => {
     await openOffice(page)
-    const member = (name: string) =>
-      page.getByRole("radio", { name: new RegExp(`^${name}`) })
-    await member("Scout").focus()
-    // Roving focus: wait until each arrow press has actually moved focus
-    // before the next key, instead of sleeping a fixed time.
+    await member(page, "Scout").focus()
     for (const name of ["Quill", "Pixel", "Vera"]) {
       await page.keyboard.press("ArrowDown")
-      await expect(member(name)).toBeFocused()
+      await expect(member(page, name)).toBeFocused()
     }
-    await page.keyboard.press("Space")
+    await page.keyboard.press("Enter")
     await expect(page.locator("#employee-details-title")).toHaveText("Vera")
-    await expect(member("Vera")).toBeFocused()
+    await expect(card(page)).toHaveAttribute("data-status-card", "vera")
     const outline = await page.evaluate(
       () => getComputedStyle(document.activeElement as Element).outlineStyle,
     )
     expect(outline).toBe("solid")
+    // Escape closes the card.
+    await page.keyboard.press("Escape")
+    await expect(card(page)).toHaveCount(0)
+  })
 
-    // One group for all seven: the next arrow reaches the second desk row.
-    await page.keyboard.press("ArrowDown")
-    await expect(member("Tempo")).toBeFocused()
-    await page.keyboard.press("Space")
-    await expect(page.locator("#employee-details-title")).toHaveText("Tempo")
+  test("clicking someone on the canvas selects them; empty floor closes the card", async ({
+    page,
+  }) => {
+    await openOffice(page)
+    await page.getByRole("radio", roomRadio("Pixel's office")).click()
+    await waitForCameraSettled(page)
+    const at = await bodyPoint(page, "Pixel")
+    await page.mouse.click(at.x, at.y)
+    await expect(page.locator("#employee-details-title")).toHaveText("Pixel")
+    await expect(card(page)).toHaveAttribute("data-status-card", "pixel")
+    // A click on empty floor (top-left corner of the view) closes it.
+    const view = (await officeView(page).boundingBox())!
+    await page.mouse.click(view.x + 40, view.y + view.height / 2)
+    await expect(card(page)).toHaveCount(0)
+  })
+
+  test("hovering someone shows a tooltip with their name and status", async ({
+    page,
+  }) => {
+    await openOffice(page)
+    await page.getByRole("radio", roomRadio("Scout's office")).click()
+    await waitForCameraSettled(page)
+    const at = await bodyPoint(page, "Scout")
+    await page.mouse.move(at.x, at.y)
+    const tip = officeView(page).locator("[data-office-tooltip]")
+    await expect(tip).toContainText("Scout")
+    await expect(tip).toContainText("Working")
+    await expect(tip).toHaveCSS("opacity", "1")
+    await page.mouse.move(5, 5)
+    await expect(tip).toHaveCSS("opacity", "0")
+  })
+
+  test("the status card shows the same facts as the detail panel, with links", async ({
+    page,
+  }) => {
+    await openOffice(page)
+    await member(page, "Vera").click()
+    const panelTask = await page.locator("[data-status-message]").textContent()
+    await expect(card(page).locator("[data-card-right-now]")).toHaveText(
+      panelTask!.replace("Simulated task: ", ""),
+    )
+    await expect(card(page).locator("[data-card-location]")).toHaveText(
+      (await page.locator("[data-location]").textContent()) ?? "",
+    )
+    await expect(
+      card(page).getByRole("link", { name: /Approval inbox/ }),
+    ).toHaveAttribute("href", "/approvals")
+    await card(page)
+      .getByRole("button", { name: /Close Vera's status card/ })
+      .click()
+    await expect(card(page)).toHaveCount(0)
+    await expect(page.locator("#employee-details-title")).toHaveText(
+      "No employee selected",
+    )
   })
 
   test("supports all five simulated states and records activity", async ({
     page,
   }) => {
     await openOffice(page)
-    await page.getByRole("radio", { name: /^Relay/ }).click()
+    await member(page, "Relay").click()
     for (const state of [
       "Idle",
       "Working",
@@ -86,15 +155,12 @@ test.describe("3D office (desktop)", () => {
     ]) {
       await setDirectState(page, state)
       await expect(page.locator("[data-status-badge]")).toHaveText(state)
+      // The card agrees with the panel.
+      await expect(card(page)).toContainText(state)
     }
     await expect(page.locator("[data-activity-id]").first()).toContainText(
       "Relay is now failed",
     )
-    await expect(
-      page.getByText("(simulated status)", { exact: false }),
-    ).toBeAttached()
-
-    // Contextual simulated actions
     await page.getByRole("button", { name: "Retry" }).click()
     await expect(page.locator("[data-status-badge]")).toHaveText("Working")
     await page.getByRole("button", { name: "Request approval" }).click()
@@ -105,13 +171,14 @@ test.describe("3D office (desktop)", () => {
     await expect(page.locator("[data-status-badge]")).toHaveText("Completed")
   })
 
-  test("room controls focus each room of the floor", async ({ page }) => {
+  test("room switcher frames every room, including the private offices", async ({
+    page,
+  }) => {
     await openOffice(page)
-    const scoutPlate = officeView(page).locator("[aria-hidden='true'] span", {
-      hasText: "Scout",
-    })
     const where = () =>
-      scoutPlate.evaluate((el) => (el as HTMLElement).style.transform)
+      nameplate(page, "Scout").evaluate(
+        (el) => (el as HTMLElement).style.transform,
+      )
     await waitForCameraSettled(page)
     const office = await where()
     for (const room of ROOM_VIEWS.slice(1)) {
@@ -125,101 +192,88 @@ test.describe("3D office (desktop)", () => {
     expect(await where()).toBe(office)
   })
 
-  test("clicking a robot in the 3D scene selects that employee", async ({
-    page,
-  }) => {
+  test("zooms in whole steps and resets exactly", async ({ page }) => {
     await openOffice(page)
-    await page.getByRole("radio", roomRadio("Operations Room")).click()
     await waitForCameraSettled(page)
-    const plate = officeView(page).locator("[aria-hidden='true'] span", {
-      hasText: "Pixel",
-    })
-    const box = await plate.boundingBox()
-    if (!box) throw new Error("Pixel nameplate not positioned")
-    // The nameplate sits just under the robot's feet; the robot is right above it.
-    await page.mouse.click(box.x + box.width / 2, box.y - 14)
-    await expect(page.locator("#employee-details-title")).toHaveText("Pixel")
+    const gap = async () => {
+      const a = (await nameplate(page, "Scout").boundingBox())!
+      const b = (await nameplate(page, "Quill").boundingBox())!
+      return Math.hypot(b.x - a.x, b.y - a.y)
+    }
+    const before = await gap()
+    const spot = await nameplate(page, "Scout").evaluate(
+      (el) => (el as HTMLElement).style.transform,
+    )
+    await page.getByRole("button", { name: "Zoom in" }).click()
+    await waitForCameraSettled(page)
+    const zoomed = await gap()
+    // One whole step: from 1× to 2× doubles distances (2× to 3× is ×1.5).
+    expect(zoomed / before).toBeGreaterThanOrEqual(1.49)
+    await page.getByRole("button", { name: "Zoom out" }).click()
+    await waitForCameraSettled(page)
+    expect(await gap()).toBeCloseTo(before, 0)
+    await page.getByRole("button", { name: "Zoom in" }).click()
+    await page.getByRole("button", { name: "Reset view" }).click()
+    await waitForCameraSettled(page)
+    expect(
+      await nameplate(page, "Scout").evaluate(
+        (el) => (el as HTMLElement).style.transform,
+      ),
+    ).toBe(spot)
   })
 
-  test("2D map toggle shows the single-floor plan and stays operable", async ({
+  test("has no rotation controls (sprites have one viewing angle)", async ({
     page,
   }) => {
     await openOffice(page)
-    await page.getByRole("radio", { name: "2D map" }).click()
-    await expect(officeView(page).locator("canvas")).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Rotate/ })).toHaveCount(0)
+  })
+
+  test("floor plan view shows every room and stays operable", async ({
+    page,
+  }) => {
+    await openOffice(page)
+    await page.getByRole("radio", { name: "Floor plan" }).click()
+    await expect(officeView(page).getByTestId("office-canvas")).toHaveCount(0)
     for (const room of [
-      "Operations Room",
+      "Scout's office",
+      "Meeting Room",
       "Pantry",
       "Gaming & Rest Lounge",
-      "Meeting Room",
+      "Reception",
+      "Ledger's office",
     ])
       await expect(
         page.getByRole("heading", { level: 3, name: new RegExp(`^${room}`) }),
       ).toBeVisible()
-    await page.getByRole("button", { name: /Ledger/ }).click()
+    await officeView(page)
+      .getByRole("button", { name: /Ledger/ })
+      .click()
     await expect(page.locator("#employee-details-title")).toHaveText("Ledger")
-    await page.getByRole("radio", { name: "3D", exact: true }).click()
-    await expect(officeView(page).locator("canvas")).toBeVisible()
+    await page.getByRole("radio", { name: "Office", exact: true }).click()
+    await expect(officeView(page).getByTestId("office-canvas")).toBeVisible()
   })
 
-  test("light and dark themes both render the office", async ({ page }) => {
+  test("light and dark themes both draw the office", async ({ page }) => {
     await openOffice(page, { theme: "light" })
     await expect(page.locator("html")).toHaveClass(/light/)
     await page.getByRole("radio", { name: "Dark theme" }).click()
     await expect(page.locator("html")).toHaveClass(/dark/)
-    const before = await draws(page)
+    const before = await page.evaluate(
+      () =>
+        (window as unknown as { __deskverseOffice: { frames: number } })
+          .__deskverseOffice.frames,
+    )
     await page.getByRole("radio", { name: "Light theme" }).click()
     await expect(page.locator("html")).toHaveClass(/light/)
-    await expect.poll(() => draws(page)).toBeGreaterThan(before)
-  })
-})
-
-test.describe("reduced motion", () => {
-  test.use({ contextOptions: { reducedMotion: "reduce" } })
-
-  test("renders on demand only and the camera reset is exact", async ({
-    page,
-  }) => {
-    await openOffice(page)
-    await waitForIdleScene(page)
-    const d0 = await draws(page)
-    await page.waitForTimeout(2500)
-    expect(await draws(page), "no continuous rendering").toBe(d0)
-
-    const canvas = officeView(page).locator("canvas")
-    // Compare only the 3D render: mask the overlay controls drawn on top of it.
-    const overlays = [
-      page.getByRole("toolbar", { name: "Camera" }),
-      page.getByRole("radiogroup", { name: "Rooms" }),
-      page.getByRole("radiogroup", { name: "Office display" }),
-      page.getByRole("button", { name: "Enter fullscreen" }),
-    ]
-    const shot = () => canvas.screenshot({ mask: overlays })
-    await clearInteractionState(page)
-    const initial = await shot()
-    await page.getByRole("button", { name: "Zoom in" }).click()
-    await page.getByRole("button", { name: "Rotate left" }).click()
-    await waitForIdleScene(page)
-    await clearInteractionState(page)
-    expect(Buffer.compare(initial, await shot())).not.toBe(0)
-    await page.getByRole("button", { name: "Reset view" }).click()
-    await waitForIdleScene(page)
-    await clearInteractionState(page)
-    expect(
-      Buffer.compare(initial, await shot()),
-      "reset restores the view",
-    ).toBe(0)
-  })
-
-  test("status changes are instant (no Anime.js transforms)", async ({
-    page,
-  }) => {
-    await openOffice(page)
-    await page.getByRole("radio", { name: /^Quill/ }).click()
-    await setDirectState(page, "Completed")
-    await expect(page.locator("[data-status-badge]")).toHaveText("Completed")
-    expect(
-      await page.locator("[data-status-badge]").getAttribute("style"),
-    ).toBeNull()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __deskverseOffice: { frames: number } })
+              .__deskverseOffice.frames,
+        ),
+      )
+      .toBeGreaterThan(before)
   })
 })

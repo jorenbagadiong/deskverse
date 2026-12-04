@@ -17,18 +17,18 @@ import {
 } from "@/lib/office-movement"
 import { cn } from "@/lib/utils"
 
-/** Back rooms in plan order, west → east (the Operations Room sits in front). */
-export const MAP_BACK_ROOMS: Exclude<RoomId, "operations">[] = [
-  "meeting",
-  "pantry",
-  "lounge",
+/** Plan rows, back to front, like the office seen from above. */
+export const MAP_ROWS: readonly (readonly RoomId[])[] = [
+  ["scout", "quill", "pixel", "vera"],
+  ["meeting", "pantry", "lounge", "reception"],
+  ["ledger", "relay", "tempo"],
 ]
 
 /**
- * 2D plan of the single-floor office: the three back rooms in a row above
- * the Operations Room, like the 3D layout seen from above. It's the fallback
- * when WebGL is unavailable or fails, and an optional lightweight view.
- * Fully operable without three.js: one button per workstation.
+ * Floor plan of the office: the private offices in pipeline order around the
+ * shared rooms, one button per employee (in their own office) and who else is
+ * in each room right now. A view next to the canvas office, fully operable
+ * without the canvas.
  */
 export function OfficeMap({
   statuses,
@@ -38,23 +38,31 @@ export function OfficeMap({
   notice,
 }: {
   statuses: Record<OfficeEmployeeId, EmployeeStatus>
-  /** Where people are; desks stay listed in the Operations Room. */
   movement?: Record<OfficeEmployeeId, Movement>
   selectedId: OfficeEmployeeId | null
   onSelect: (id: OfficeEmployeeId) => void
   notice?: string
 }) {
-  const away = (room: RoomId) =>
+  // Visitors: anyone away from their desk who is in this room right now.
+  const visitors = (room: RoomId) =>
     movement
       ? officeEmployees.filter(
           (e) =>
             activityOf(movement[e.id]) !== "at-desk" &&
-            roomOf(movement[e.id]) === room,
+            roomOf(movement[e.id]) === room &&
+            e.id !== room,
         )
       : []
+  const away = movement
+    ? officeEmployees.filter(
+        (e) =>
+          activityOf(movement[e.id]) !== "at-desk" &&
+          roomOf(movement[e.id]) === "operations",
+      )
+    : []
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4 pt-14 pb-6 sm:p-6 sm:pt-14">
+    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4 pt-14 pb-20 sm:p-6 sm:pt-14 sm:pb-20">
       {notice ? (
         <p className="flex items-start gap-2 rounded-lg bg-surface/90 p-3 text-sm ring-1 ring-border">
           <Info
@@ -64,91 +72,94 @@ export function OfficeMap({
           {notice}
         </p>
       ) : null}
-
-      <div className="grid gap-3 sm:grid-cols-[6fr_5.5fr_6.5fr]">
-        {MAP_BACK_ROOMS.map((room) => (
-          <RoomSection key={room} room={room} people={away(room)} />
-        ))}
-      </div>
-
-      <section
-        aria-labelledby="map-room-operations"
-        className="rounded-2xl border border-dashed border-border bg-surface/40 p-3"
-      >
-        <RoomHeading room="operations" />
-        <ul className="grid gap-2 sm:grid-cols-4">
-          {officeEmployees.map((employee) => {
-            const selected = employee.id === selectedId
-            const m = movement?.[employee.id]
+      {MAP_ROWS.map((row, i) => (
+        <div
+          key={i}
+          className={cn(
+            "grid gap-2",
+            row.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3",
+          )}
+        >
+          {row.map((room) => {
+            const def = ROOMS[room]
+            const owner =
+              def.kind === "private"
+                ? officeEmployees.find((e) => e.id === room)
+                : undefined
+            const here = visitors(room)
             return (
-              <li key={employee.id}>
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => onSelect(employee.id)}
-                  className={cn(
-                    "flex w-full flex-col items-start gap-2 rounded-xl border-2 bg-surface/80 p-3 text-left transition-colors",
-                    selected
-                      ? "border-primary bg-surface"
-                      : "border-border hover:border-input",
-                  )}
-                >
-                  <span className="flex items-center gap-2">
-                    <EmployeeAvatar employee={employee} className="size-8" />
-                    <span>
-                      <span className="block text-sm font-semibold">
-                        {employee.name}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {employee.agentTitle}
+              <section
+                key={room}
+                aria-labelledby={`map-room-${room}`}
+                className={cn(
+                  "flex flex-col gap-2 rounded-2xl border border-dashed border-border bg-surface/40 p-3",
+                  def.kind === "private" && "bg-(--employee)/8",
+                )}
+                style={
+                  owner
+                    ? ({
+                        "--employee": `var(${owner.colorToken})`,
+                      } as React.CSSProperties)
+                    : undefined
+                }
+              >
+                <h3 id={`map-room-${room}`} className="text-sm font-semibold">
+                  {def.name}
+                  <span className="sr-only"> · {def.description}</span>
+                </h3>
+                {owner ? (
+                  <button
+                    type="button"
+                    aria-pressed={owner.id === selectedId}
+                    onClick={() => onSelect(owner.id)}
+                    className={cn(
+                      "flex w-full flex-col items-start gap-2 rounded-xl border-2 bg-surface/80 p-2.5 text-left transition-colors",
+                      owner.id === selectedId
+                        ? "border-primary bg-surface"
+                        : "border-border hover:border-input",
+                    )}
+                  >
+                    <span className="flex items-center gap-2">
+                      <EmployeeAvatar employee={owner} className="size-8" />
+                      <span>
+                        <span className="block text-sm font-semibold">
+                          {owner.name}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {owner.agentTitle}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <StatusBadge status={statuses[employee.id]} />
-                  {m && activityOf(m) !== "at-desk" ? (
-                    <span className="text-xs text-muted-foreground">
-                      {locationLabel(m)}
-                    </span>
-                  ) : null}
-                </button>
-              </li>
+                    <StatusBadge status={statuses[owner.id]} />
+                    {movement &&
+                    activityOf(movement[owner.id]) !== "at-desk" ? (
+                      <span className="text-xs text-muted-foreground">
+                        {locationLabel(movement[owner.id])}
+                      </span>
+                    ) : null}
+                  </button>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {def.description}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {here.length === 0
+                    ? owner
+                      ? "No visitors."
+                      : "Nobody here right now."
+                    : `Here now: ${here.map((p) => p.name).join(", ")}`}
+                </p>
+              </section>
             )
           })}
-        </ul>
-      </section>
-    </div>
-  )
-}
-
-function RoomHeading({ room }: { room: RoomId }) {
-  return (
-    <h3 id={`map-room-${room}`} className="mb-2 text-sm font-semibold">
-      {ROOMS[room].name}{" "}
-      <span className="font-normal text-muted-foreground">
-        · {ROOMS[room].description}
-      </span>
-    </h3>
-  )
-}
-
-function RoomSection({
-  room,
-  people,
-}: {
-  room: RoomId
-  people: typeof officeEmployees
-}) {
-  return (
-    <section
-      aria-labelledby={`map-room-${room}`}
-      className="rounded-2xl border border-dashed border-border bg-surface/40 p-3"
-    >
-      <RoomHeading room={room} />
+        </div>
+      ))}
       <p className="text-xs text-muted-foreground">
-        {people.length === 0
-          ? "Nobody here right now."
-          : `Here now: ${people.map((p) => p.name).join(", ")}`}
+        {away.length === 0
+          ? "Nobody in the hallways."
+          : `In the hallways: ${away.map((p) => p.name).join(", ")}`}
       </p>
-    </section>
+    </div>
   )
 }

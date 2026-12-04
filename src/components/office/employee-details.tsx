@@ -33,6 +33,7 @@ import {
   type Movement,
 } from "@/lib/office-movement"
 import { simulatedActions } from "@/lib/office-simulation"
+import type { StatusCardModel } from "@/lib/office-status-card"
 
 import { SimulatedTag } from "./simulated-tag"
 
@@ -54,6 +55,7 @@ const MOVE_ICON = {
 export function EmployeeDetails({
   selectedId,
   status,
+  model,
   movement,
   moveOptions,
   onMove,
@@ -62,6 +64,8 @@ export function EmployeeDetails({
 }: {
   selectedId: OfficeEmployeeId | null
   status: EmployeeStatus | null
+  /** The same view-model the status card reads, so the two never disagree. */
+  model: StatusCardModel | null
   /** Physical movement, shown and controlled separately from the task status. */
   movement: Movement | null
   moveOptions: DestinationOption[]
@@ -124,7 +128,8 @@ export function EmployeeDetails({
   }, [selectedId, status])
 
   const employee = selectedId ? getOfficeEmployee(selectedId) : null
-  const location = movement ? locationLabel(movement) : null
+  const location =
+    model?.location ?? (movement ? locationLabel(movement) : null)
   // One explanation for unavailable breaks (busy, spots taken…), shown once.
   const breakNote = moveOptions.find(
     (o) => (o.kind === "pantry" || o.kind === "lounge") && !o.enabled,
@@ -146,7 +151,7 @@ export function EmployeeDetails({
             No employee selected
           </h2>
           <p className="text-sm text-muted-foreground">
-            Click a robot in the office or choose someone from the list above.
+            Click someone in the office or choose them from the team list.
           </p>
         </div>
       ) : (
@@ -194,7 +199,7 @@ export function EmployeeDetails({
             </p>
             <p data-status-message="" className="text-sm">
               <span className="sr-only">Simulated task: </span>
-              {employee.tasks[status]}
+              {model?.rightNow ?? employee.tasks[status]}
             </p>
           </div>
 
