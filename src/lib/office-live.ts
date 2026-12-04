@@ -1,5 +1,5 @@
 /**
- * Live, per-frame employee positions shared between the 3D scene (writer) and
+ * Live, per-frame employee positions shared between the canvas (writer) and
  * the DOM / camera (readers). A plain mutable Map in a ref: updated every
  * frame without React state, read on demand (nameplates, camera follow,
  * "stop here" commands).

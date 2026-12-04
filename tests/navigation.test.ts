@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest"
 
-import { officeEmployees, ROOMS, roomAt, type RoomId } from "@/config/office"
 import {
-  DESTINATION_ROOM,
-  DOORWAYS,
+  OFFICE_EMPLOYEE_IDS,
+  officeEmployees,
+  ROOMS,
+  roomAt,
+  WALLED_ROOMS,
+  type RoomId,
+} from "@/config/office"
+import { FURNITURE } from "@/lib/office-layout"
+import {
+  COOLER_SPOTS,
   GAMING_SPOTS,
   getNode,
+  INBOX_SPOTS,
   LOUNGE_SPOTS,
   MEETING_SPOTS,
   NAV_EDGES,
@@ -14,12 +22,15 @@ import {
   PANTRY_SPOTS,
   planRoute,
   positionAt,
+  roomOfNode,
   routeDuration,
   segmentEdge,
   shortestPath,
   spotsFor,
+  VISIT_SPOTS,
   WALKABLE_BOUNDS,
   WALKER_RADIUS,
+  WINDOW_SPOTS,
   type DestinationKind,
   type NavNode,
   type Obstacle,
@@ -74,9 +85,13 @@ const ALL_SPOTS = [
   ...LOUNGE_SPOTS,
   ...GAMING_SPOTS,
   ...MEETING_SPOTS,
+  ...WINDOW_SPOTS,
+  ...COOLER_SPOTS,
+  ...INBOX_SPOTS,
+  ...VISIT_SPOTS,
 ]
 
-describe("single-floor navigation graph", () => {
+describe("office navigation graph", () => {
   it("has unique node ids and only references existing nodes", () => {
     const ids = NAV_NODES.map((n) => n.id)
     expect(new Set(ids).size).toBe(ids.length)
@@ -86,7 +101,7 @@ describe("single-floor navigation graph", () => {
     }
   })
 
-  it("puts every node on the one floor, inside the walkable bounds", () => {
+  it("puts every node on the floor, inside the walkable bounds", () => {
     for (const node of NAV_NODES) {
       expect(node.y, node.id).toBe(0)
       expect(node.x, node.id).toBeGreaterThanOrEqual(WALKABLE_BOUNDS.x0)
@@ -96,30 +111,36 @@ describe("single-floor navigation graph", () => {
     }
   })
 
-  it("has no stairs or level changes left", () => {
-    expect(NAV_NODES.some((n) => /stair|landing|f[12]:/.test(n.id))).toBe(false)
+  it("keeps the capacities: 3 pantry spots, sofa 2 + chair 1, 3 gaming stations, 8 meeting seats", () => {
+    expect(PANTRY_SPOTS).toHaveLength(3)
+    expect(LOUNGE_SPOTS).toHaveLength(3)
+    expect(FURNITURE.find((f) => f.kind === "sofa")?.seats).toEqual([
+      "lounge:1",
+      "lounge:2",
+    ])
+    expect(GAMING_SPOTS).toHaveLength(3)
+    expect(MEETING_SPOTS).toHaveLength(8)
   })
 
-  it("places every desk in the Operations Room and every spot in its room", () => {
+  it("puts each desk in its owner's private office and every spot in its room", () => {
+    for (const id of OFFICE_EMPLOYEE_IDS)
+      expect(roomOfNode(`desk:${id}`), id).toBe(id)
     const expected: [readonly string[], RoomId][] = [
-      [DESKS, "operations"],
       [PANTRY_SPOTS, "pantry"],
       [LOUNGE_SPOTS, "lounge"],
       [GAMING_SPOTS, "lounge"],
       [MEETING_SPOTS, "meeting"],
+      [INBOX_SPOTS, "reception"],
+      [WINDOW_SPOTS, "operations"],
+      [COOLER_SPOTS, "operations"],
     ]
     for (const [ids, room] of expected)
-      for (const id of ids) {
-        const node = getNode(id)
-        expect(roomAt(node.x, node.z), id).toBe(room)
-      }
+      for (const id of ids) expect(roomOfNode(id), id).toBe(room)
+    for (const id of OFFICE_EMPLOYEE_IDS)
+      expect(roomOfNode(`visit:${id}`)).toBe(id)
   })
 
-  it("seats the whole team in the Meeting Room", () => {
-    expect(MEETING_SPOTS.length).toBeGreaterThanOrEqual(officeEmployees.length)
-  })
-
-  it("every corridor clears all furniture and walls by the walker radius", () => {
+  it("every corridor clears all furniture and glass walls by the walker radius", () => {
     const problems: string[] = []
     for (const [ia, ib] of NAV_EDGES) {
       const a = getNode(ia)
@@ -137,14 +158,15 @@ describe("single-floor navigation graph", () => {
     expect(problems).toEqual([])
   })
 
-  it("never puts a standing spot inside furniture", () => {
-    for (const node of NAV_NODES) {
+  it("never puts a node inside furniture or a wall", () => {
+    const problems: string[] = []
+    for (const node of NAV_NODES)
       for (const o of OBSTACLES) {
         if (o.seats?.includes(node.id)) continue
-        const d = clearance(node, node, o)
-        expect(d, `${node.id} in ${o.name}`).toBeGreaterThan(0)
+        if (clearance(node, node, o) <= 0)
+          problems.push(`${node.id} in ${o.name}`)
       }
-    }
+    expect(problems).toEqual([])
   })
 
   it("connects every desk and room spot to every other", () => {
@@ -160,56 +182,69 @@ describe("single-floor navigation graph", () => {
     ).toBeNull()
   })
 
-  it("maps every destination kind to spots in its room", () => {
-    const kinds: DestinationKind[] = [
-      "desk",
-      "pantry",
-      "lounge",
-      "gaming",
-      "meeting",
-    ]
-    for (const kind of kinds)
-      for (const id of spotsFor(kind, "quill")) {
-        const node = getNode(id)
-        expect(roomAt(node.x, node.z)).toBe(DESTINATION_ROOM[kind])
-      }
+  it("maps every destination kind to spots in the right room", () => {
+    const rooms: Partial<Record<DestinationKind, RoomId>> = {
+      pantry: "pantry",
+      lounge: "lounge",
+      gaming: "lounge",
+      meeting: "meeting",
+      inbox: "reception",
+    }
+    for (const [kind, room] of Object.entries(rooms))
+      for (const id of spotsFor(kind as DestinationKind, "quill"))
+        expect(roomOfNode(id)).toBe(room)
+    expect(spotsFor("desk", "quill")).toEqual(["desk:quill"])
+    // Visits go to colleagues, never to your own office.
+    expect(spotsFor("visit", "quill")).not.toContain("visit:quill")
+    expect(spotsFor("visit", "quill")[0]).toBe("visit:pixel")
   })
 })
 
 describe("routes", () => {
-  it("enters each back room through its doorway, never through a wall", () => {
-    for (const [room, target] of [
-      ["meeting", "meeting:1"],
-      ["pantry", "pantry:1"],
-      ["lounge", "lounge:1"],
-    ] as const) {
-      const route = planRoute({ kind: "node", node: "desk:relay" }, target)!
-      const door = DOORWAYS.find((d) => d.room === room)!
-      // Sample the walk: whenever it crosses the partition line, it's in the doorway.
-      let crossings = 0
+  it("enters every walled room through its door, never through a glass wall", () => {
+    for (const room of WALLED_ROOMS) {
+      const target =
+        room.kind === "private"
+          ? `desk:${room.id}`
+          : {
+              meeting: "meeting:1",
+              pantry: "pantry:1",
+              lounge: "lounge:1",
+              reception: "inbox:1",
+            }[room.id as "meeting" | "pantry" | "lounge" | "reception"]
+      const start = room.id === "scout" ? "desk:tempo" : "desk:scout"
+      const route = planRoute({ kind: "node", node: start }, target)!
+      expect(route, room.id).not.toBeNull()
+      // Walk the route in small steps: entering the room happens only at the door.
+      const inRoom = (x: number, z: number) => roomAt(x, z) === room.id
+      let entries = 0
       for (let d = 0; d < route.total; d += 0.02) {
-        const a = positionAt(route, d).position
-        const b = positionAt(route, d + 0.02).position
-        if (
-          (a[2] - ROOMS[room].bounds.z1) * (b[2] - ROOMS[room].bounds.z1) <
-          0
-        ) {
-          crossings++
-          expect(a[0], `${room} crossing x`).toBeGreaterThan(
-            door.x0 + WALKER_RADIUS,
+        const [ax, , az] = positionAt(route, d).position
+        const [bx, , bz] = positionAt(route, d + 0.02).position
+        if (!inRoom(ax, az) && inRoom(bx, bz)) {
+          entries++
+          const door = room.door!
+          const along = door.wall === "north" || door.wall === "south" ? bx : bz
+          expect(along, `${room.id} entry`).toBeGreaterThan(
+            door.from + WALKER_RADIUS,
           )
-          expect(a[0], `${room} crossing x`).toBeLessThan(
-            door.x1 - WALKER_RADIUS,
+          expect(along, `${room.id} entry`).toBeLessThan(
+            door.to - WALKER_RADIUS,
           )
         }
       }
-      expect(crossings, room).toBe(1)
+      expect(entries, room.id).toBe(1)
     }
   })
 
   it("keeps every sampled point of every route inside the floor", () => {
     for (const from of DESKS)
-      for (const to of [...PANTRY_SPOTS, ...GAMING_SPOTS, "meeting:7"]) {
+      for (const to of [
+        ...PANTRY_SPOTS,
+        ...GAMING_SPOTS,
+        "meeting:7",
+        "cooler:2",
+      ]) {
         const route = planRoute({ kind: "node", node: from }, to)!
         for (let d = 0; d <= route.total; d += 0.1) {
           const [x, y, z] = positionAt(route, d).position
@@ -229,7 +264,7 @@ describe("routes", () => {
       const b = positionAt(route, d + 0.05).position
       expect(Math.hypot(b[0] - a[0], b[2] - a[2])).toBeLessThan(0.051)
     }
-    expect(routeDuration(route)).toBeGreaterThan(4)
+    expect(routeDuration(route)).toBeGreaterThan(2)
   })
 
   it("samples positions deterministically and faces the direction of travel", () => {
@@ -241,8 +276,8 @@ describe("routes", () => {
       route.points[0].y,
       route.points[0].z,
     ])
-    // First step goes back from the desk (towards -z): heading ≈ π.
-    expect(Math.abs(Math.abs(start.heading) - Math.PI)).toBeLessThan(1e-6)
+    // First step: out of the back-row office towards its door (+z): heading 0.
+    expect(Math.abs(start.heading)).toBeLessThan(1e-6)
     const end = positionAt(route, route.total + 5)
     expect(end.done).toBe(true)
     expect(end.position).toEqual([
@@ -267,9 +302,13 @@ describe("routes", () => {
   })
 
   it("takes longer to reach a farther room", () => {
-    const near = planRoute({ kind: "node", node: "desk:pixel" }, "pantry:1")!
-    const far = planRoute({ kind: "node", node: "desk:pixel" }, "meeting:7")!
+    const near = planRoute({ kind: "node", node: "desk:quill" }, "pantry:1")!
+    const far = planRoute({ kind: "node", node: "desk:quill" }, "cooler:2")!
     expect(routeDuration(near)).toBeGreaterThan(2)
     expect(routeDuration(far)).toBeGreaterThan(routeDuration(near))
+  })
+
+  it("has a room for every room id", () => {
+    for (const id of Object.keys(ROOMS)) expect(ROOMS[id as RoomId].id).toBe(id)
   })
 })

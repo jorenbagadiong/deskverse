@@ -2,23 +2,25 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-import { MAP_BACK_ROOMS } from "@/components/office/office-map"
-import { frameDelta } from "@/components/office/scene/frame-delta"
-import {
-  environment,
-  glow,
-  statusGlow,
-} from "@/components/office/scene/palette"
+import { MAP_ROWS } from "@/components/office/office-map"
 import { EMPLOYEE_STATUSES } from "@/config/employee-status"
 import { employees } from "@/config/employees"
 import {
   getOfficeEmployee,
   OFFICE_BOUNDS,
+  OFFICE_EMPLOYEE_IDS,
   officeEmployees,
   ROOM_IDS,
-  roomAt,
   ROOMS,
+  WALLED_ROOMS,
+  type RoomId,
 } from "@/config/office"
+import { C, worldPalette } from "@/lib/office-art/palette"
+import {
+  characterPalette,
+  identityColor,
+  K,
+} from "@/lib/office-sprites/palette"
 import {
   MAX_ACTIVITY,
   createInitialOfficeState,
@@ -65,12 +67,20 @@ describe("office employee registry", () => {
   })
 
   it("gives every employee a distinct silhouette, not just a different color", () => {
-    const signature = (e: (typeof officeEmployees)[number]) =>
-      `${e.look.head}/${e.look.headgear}/${e.look.chest}`
-    expect(new Set(officeEmployees.map(signature)).size).toBe(7)
-    expect(new Set(officeEmployees.map((e) => e.look.headgear)).size).toBe(7)
-    expect(new Set(officeEmployees.map((e) => e.look.chest)).size).toBe(7)
+    // Hair alone tells all seven apart when faces are tiny; props too.
+    expect(new Set(officeEmployees.map((e) => e.look.hair)).size).toBe(7)
+    expect(new Set(officeEmployees.map((e) => e.look.prop)).size).toBe(7)
     expect(new Set(officeEmployees.map((e) => e.glow)).size).toBe(7)
+  })
+
+  it("dresses each employee in their identity color", () => {
+    for (const e of officeEmployees) expect(identityColor(e.id)).toBe(e.glow)
+  })
+
+  it("has a door plaque per employee, e.g. SCOUT · RESEARCH", () => {
+    expect(getOfficeEmployee("scout").plaque).toBe("SCOUT · RESEARCH")
+    for (const e of officeEmployees)
+      expect(e.plaque.startsWith(e.name.toUpperCase())).toBe(true)
   })
 
   it("gives every employee a workstation matching their job", () => {
@@ -95,64 +105,118 @@ describe("office employee registry", () => {
   })
 })
 
-describe("single-floor layout", () => {
-  it("defines the four rooms inside one footprint, with Operations the largest", () => {
-    expect([...ROOM_IDS].sort()).toEqual(
-      ["lounge", "meeting", "operations", "pantry"].sort(),
-    )
-    const area = (id: (typeof ROOM_IDS)[number]) => {
-      const b = ROOMS[id].bounds
-      return (b.x1 - b.x0) * (b.z1 - b.z0)
-    }
-    for (const id of ROOM_IDS) {
-      const b = ROOMS[id].bounds
+describe("office layout", () => {
+  const area = (id: RoomId) => {
+    const b = ROOMS[id].bounds
+    return (b.x1 - b.x0) * (b.z1 - b.z0)
+  }
+
+  it("gives every employee a private office plus five shared spaces", () => {
+    expect(ROOM_IDS).toHaveLength(12)
+    for (const id of OFFICE_EMPLOYEE_IDS) expect(ROOMS[id].kind).toBe("private")
+    for (const id of [
+      "operations",
+      "meeting",
+      "pantry",
+      "lounge",
+      "reception",
+    ] as const)
+      expect(ROOMS[id].kind).not.toBe("private")
+  })
+
+  it("keeps every room on the floor, with no two walled rooms overlapping", () => {
+    for (const room of WALLED_ROOMS) {
+      const b = room.bounds
       expect(b.x0).toBeGreaterThanOrEqual(OFFICE_BOUNDS.x0)
       expect(b.x1).toBeLessThanOrEqual(OFFICE_BOUNDS.x1)
       expect(b.z0).toBeGreaterThanOrEqual(OFFICE_BOUNDS.z0)
       expect(b.z1).toBeLessThanOrEqual(OFFICE_BOUNDS.z1)
-      if (id !== "operations")
-        expect(area("operations")).toBeGreaterThan(area(id) * 2)
-    }
-    expect(ROOMS.lounge.name).toBe("Gaming & Rest Lounge")
-  })
-
-  it("puts all seven workstations in the Operations Room", () => {
-    for (const e of officeEmployees)
-      expect(roomAt(e.desk[0], e.desk[1]), e.id).toBe("operations")
-  })
-
-  it("gives every desk enough room (no overlapping stations)", () => {
-    for (const a of officeEmployees)
-      for (const b of officeEmployees) {
-        if (a === b) continue
-        const dx = Math.abs(a.desk[0] - b.desk[0])
-        const dz = Math.abs(a.desk[1] - b.desk[1])
-        expect(dx >= 3 || dz >= 3, `${a.id} / ${b.id}`).toBe(true)
+      for (const other of WALLED_ROOMS) {
+        if (other === room) continue
+        const o = other.bounds
+        const overlap =
+          Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0) > 1e-6 &&
+          Math.min(b.z1, o.z1) - Math.max(b.z0, o.z0) > 1e-6
+        expect(overlap, `${room.id} / ${other.id}`).toBe(false)
       }
-  })
-})
-
-describe("2D floor plan data", () => {
-  it("shows the three back rooms in plan order above the Operations Room", () => {
-    expect(MAP_BACK_ROOMS).toEqual(["meeting", "pantry", "lounge"])
-    const xs = MAP_BACK_ROOMS.map((r) => ROOMS[r].bounds.x0)
-    expect([...xs].sort((a, b) => a - b)).toEqual(xs)
-  })
-})
-
-describe("3D palette and themes", () => {
-  it("glow colors match the dark-theme brand tokens", () => {
-    expect(glow.primary).toBe(token(darkBlock, "--primary"))
-    expect(glow.secondary).toBe(token(darkBlock, "--secondary"))
-    expect(glow.accent).toBe(token(darkBlock, "--accent"))
-    for (const s of EMPLOYEE_STATUSES)
-      expect(statusGlow[s]).toBe(token(darkBlock, `--status-${s}`))
+    }
   })
 
-  it("defines the same environment keys for the dark and light office", () => {
-    expect(Object.keys(environment.light).sort()).toEqual(
-      Object.keys(environment.dark).sort(),
+  it("gives every walled room exactly one door, inside its wall", () => {
+    for (const room of WALLED_ROOMS) {
+      const door = room.door!
+      expect(door, room.id).not.toBeNull()
+      const b = room.bounds
+      const [lo, hi] =
+        door.wall === "north" || door.wall === "south"
+          ? [b.x0, b.x1]
+          : [b.z0, b.z1]
+      expect(door.from).toBeGreaterThan(lo)
+      expect(door.to).toBeLessThan(hi)
+      expect(door.to - door.from).toBeGreaterThanOrEqual(1.2)
+    }
+  })
+
+  it("lays the private offices out in pipeline order", () => {
+    // Back row west → east: Scout, Quill, Pixel, Vera; front row: Ledger, Relay, Tempo.
+    const back = ["scout", "quill", "pixel", "vera"] as const
+    const front = ["ledger", "relay", "tempo"] as const
+    back.forEach((id, i) => {
+      expect(ROOMS[id].bounds.z0).toBe(0)
+      if (i)
+        expect(ROOMS[id].bounds.x0).toBeGreaterThan(
+          ROOMS[back[i - 1]].bounds.x0,
+        )
+    })
+    front.forEach((id, i) => {
+      expect(ROOMS[id].bounds.z1).toBe(OFFICE_BOUNDS.z1)
+      if (i)
+        expect(ROOMS[id].bounds.x0).toBeGreaterThan(
+          ROOMS[front[i - 1]].bounds.x0,
+        )
+    })
+    // Reception sits between Vera (back) and Tempo (front) on the east side.
+    expect(ROOMS.reception.bounds.x0).toBeGreaterThanOrEqual(
+      ROOMS.tempo.bounds.x1,
     )
+  })
+
+  it("makes the shared lounge the largest shared room and offices equal", () => {
+    const sizes = OFFICE_EMPLOYEE_IDS.map(area)
+    expect(new Set(sizes).size).toBe(1)
+    expect(area("lounge")).toBeGreaterThanOrEqual(area("pantry"))
+  })
+})
+
+describe("floor plan data", () => {
+  it("shows every walled room exactly once, back to front", () => {
+    const shown = MAP_ROWS.flat()
+    expect(new Set(shown).size).toBe(shown.length)
+    expect([...shown].sort()).toEqual(WALLED_ROOMS.map((r) => r.id).sort())
+    expect(MAP_ROWS[0]).toEqual(["scout", "quill", "pixel", "vera"])
+  })
+})
+
+describe("pixel art palettes", () => {
+  it("defines every world color in both themes", () => {
+    const light = worldPalette("light")
+    const dark = worldPalette("dark")
+    expect(light.length).toBe(dark.length)
+    for (const index of Object.values(C)) {
+      expect(light[index], String(index)).toBeDefined()
+      expect(dark[index], String(index)).toBeDefined()
+    }
+    // Glass is see-through in both themes: nobody is hidden behind a wall.
+    expect(light[C.glass][3]).toBeLessThan(255)
+    expect(dark[C.glass][3]).toBeLessThan(255)
+  })
+
+  it("gives every character palette every key, with a soft (not black) outline", () => {
+    for (const id of OFFICE_EMPLOYEE_IDS) {
+      const palette = characterPalette(id)
+      for (const index of Object.values(K)) expect(palette[index]).toBeDefined()
+      expect(palette[K.outline].slice(0, 3)).not.toEqual([0, 0, 0])
+    }
   })
 
   it("defines every identity token in both themes", () => {
@@ -224,10 +288,10 @@ describe("office reducer", () => {
   it("selecting someone outside the framed room returns to the entire office", () => {
     let state = officeReducer(createInitialOfficeState(), {
       type: "setView",
-      view: "operations",
+      view: "relay",
     })
     state = officeReducer(state, { type: "select", id: "relay" })
-    expect(state).toMatchObject({ selectedId: "relay", view: "operations" })
+    expect(state).toMatchObject({ selectedId: "relay", view: "relay" })
     state = officeReducer(state, { type: "setView", view: "pantry" })
     state = officeReducer(state, { type: "select", id: "relay" })
     expect(state).toMatchObject({ selectedId: "relay", view: "office" })
@@ -236,11 +300,11 @@ describe("office reducer", () => {
   it("deselecting keeps the current view", () => {
     let state = officeReducer(createInitialOfficeState(), {
       type: "setView",
-      view: "operations",
+      view: "relay",
     })
     state = officeReducer(state, { type: "select", id: "relay" })
     state = officeReducer(state, { type: "select", id: null })
-    expect(state).toMatchObject({ selectedId: null, view: "operations" })
+    expect(state).toMatchObject({ selectedId: null, view: "relay" })
   })
 
   it("room views keep a selection inside the room and drop one elsewhere", () => {
@@ -248,8 +312,8 @@ describe("office reducer", () => {
       type: "select",
       id: "scout",
     })
-    state = officeReducer(state, { type: "setView", view: "operations" })
-    expect(state).toMatchObject({ selectedId: "scout", view: "operations" })
+    state = officeReducer(state, { type: "setView", view: "scout" })
+    expect(state).toMatchObject({ selectedId: "scout", view: "scout" })
     state = officeReducer(state, { type: "setView", view: "office" })
     expect(state).toMatchObject({ selectedId: "scout", view: "office" })
     state = officeReducer(state, { type: "setView", view: "meeting" })
@@ -306,16 +370,5 @@ describe("office reducer", () => {
     expect(state.activity).toHaveLength(MAX_ACTIVITY)
     expect(state.activity[0].status).toBe("working")
     expect(new Set(state.activity.map((a) => a.id)).size).toBe(MAX_ACTIVITY)
-  })
-})
-
-describe("frameDelta", () => {
-  it("treats a long idle gap as one 60 fps frame", () => {
-    expect(frameDelta(3.2)).toBeCloseTo(1 / 60)
-  })
-  it("keeps real frame time on slow devices, capped at 100 ms", () => {
-    expect(frameDelta(0.12)).toBe(0.1)
-    expect(frameDelta(0.05)).toBe(0.05)
-    expect(frameDelta(1 / 60)).toBeCloseTo(1 / 60)
   })
 })

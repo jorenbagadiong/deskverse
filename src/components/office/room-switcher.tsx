@@ -1,12 +1,26 @@
 "use client"
 
-import { Armchair, Building2, Coffee, Monitor, Users } from "lucide-react"
+import {
+  Armchair,
+  Building2,
+  Coffee,
+  ConciergeBell,
+  Route,
+  Users,
+} from "lucide-react"
 
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { ROOMS, type ViewMode } from "@/config/office"
+import {
+  OFFICE_EMPLOYEE_IDS,
+  ROOMS,
+  type OfficeEmployeeId,
+  type ViewMode,
+} from "@/config/office"
 import { cn } from "@/lib/utils"
 
-const OPTIONS: {
+import { PixelPortrait } from "./pixel-portrait"
+
+const SHARED: {
   value: ViewMode
   label: string
   text: string
@@ -17,31 +31,24 @@ const OPTIONS: {
     value: "operations",
     label: ROOMS.operations.name,
     text: ROOMS.operations.short,
-    Icon: Monitor,
+    Icon: Route,
   },
+  { value: "pantry", label: ROOMS.pantry.name, text: "Pantry", Icon: Coffee },
+  { value: "lounge", label: ROOMS.lounge.name, text: "Lounge", Icon: Armchair },
+  { value: "meeting", label: ROOMS.meeting.name, text: "Meeting", Icon: Users },
   {
-    value: "pantry",
-    label: ROOMS.pantry.name,
-    text: ROOMS.pantry.short,
-    Icon: Coffee,
-  },
-  {
-    value: "lounge",
-    label: ROOMS.lounge.name,
-    text: "Lounge",
-    Icon: Armchair,
-  },
-  {
-    value: "meeting",
-    label: ROOMS.meeting.name,
-    text: ROOMS.meeting.short,
-    Icon: Users,
+    value: "reception",
+    label: ROOMS.reception.name,
+    text: "Reception",
+    Icon: ConciergeBell,
   },
 ]
 
 /**
- * Entire office / Operations / Pantry / Gaming Lounge / Meeting Room camera
- * views. Icons only on small screens; the accessible names are always full.
+ * Camera views: the entire office, the shared rooms and every private
+ * office. Shared rooms show text from `lg` up (icons only below, as before); private offices are portrait
+ * buttons. Full names are always the accessible names (and tooltips). On
+ * narrow screens the strip scrolls sideways instead of wrapping.
  */
 export function RoomSwitcher({
   view,
@@ -63,20 +70,34 @@ export function RoomSwitcher({
       onValueChange={(value) => {
         if (value) onChange(value as ViewMode)
       }}
-      className={cn("bg-surface/90 shadow-raised backdrop-blur", className)}
+      className={cn(
+        "max-w-full [scrollbar-width:none] overflow-x-auto bg-surface/90 shadow-raised backdrop-blur",
+        className,
+      )}
     >
-      {OPTIONS.map(({ value, label, text, Icon }) => (
+      {SHARED.map(({ value, label, text, Icon }) => (
         <ToggleGroupItem
           key={value}
           value={value}
           aria-label={label}
           title={label}
-          className="data-[state=on]:text-primary"
+          className="shrink-0 data-[state=on]:text-primary"
         >
           <Icon aria-hidden="true" />
           <span aria-hidden="true" className="hidden lg:inline">
             {text}
           </span>
+        </ToggleGroupItem>
+      ))}
+      {OFFICE_EMPLOYEE_IDS.map((id: OfficeEmployeeId) => (
+        <ToggleGroupItem
+          key={id}
+          value={id}
+          aria-label={ROOMS[id].name}
+          title={ROOMS[id].name}
+          className="shrink-0 px-1.5 data-[state=on]:bg-primary/15"
+        >
+          <PixelPortrait id={id} className="size-5" />
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

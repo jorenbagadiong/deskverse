@@ -137,20 +137,23 @@ animation starts, then fade in. To avoid that:
 
 Don't nest `[data-reveal]` regions owned by different components.
 
-## 6. 3D scenes (DV-002)
+## 6. The pixel-art office (DV-002C)
 
-Anime.js animates the DOM only. Objects in the 3D office animate inside React
-Three Fiber's `useFrame` loop by writing to refs, never through React state or
-Anime.js. The canvas renders on demand, and each component requests frames
-only while it is actually moving. Under reduced motion the scene snaps to each
-state's pose: no typing loop, hop, shake, blink or camera easing.
+Anime.js animates the DOM only. The office canvas has its own small loop: it
+draws a frame only while something moves (a walk, a camera glide) and
+schedules the next frame for sprite loops (typing, waving) at the sprite's own
+rate, about 8 frames a second, instead of 60. Per-frame positions live in a
+mutable store, never in React state. The loop stops while the tab is hidden or
+the route is inactive. Under reduced motion every pose holds still (the most
+readable frame), moves are instant and the camera snaps: an idle office then
+draws nothing at all.
 
-Character motion is defined as pure functions of status, role and time
-(`scene/character/pose.ts`, `expression.ts`), so it is deterministic and unit
-tested. Idle life (blinks, glances) comes from a scheduler that triggers short
-frame bursts one employee at a time, not from continuous loops, and it pauses
-while the office route is hidden or the tab is in the background. Details:
-[3d-office-architecture.md §6](3d-office-architecture.md#6-animation-architecture).
+Sprite animation is pure data: `poseFor(anim, frame)` and
+`characterLook(...)` pick the animation, frame, facing, face and status bubble
+from status, activity and time, and the walk cycle follows the distance
+walked so feet never slide (`src/lib/office-motion.ts`,
+`src/lib/office-sprites/character.ts`, unit tested). Details:
+[office-architecture.md §6](office-architecture.md#6-renderer).
 
 ## 7. Don'ts
 

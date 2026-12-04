@@ -12,7 +12,7 @@ function subscribe(onChange: () => void) {
 
 /**
  * Live `prefers-reduced-motion` value for code outside Anime.js scopes
- * (e.g. the React Three Fiber scene). Server render assumes motion is allowed.
+ * (e.g. the office canvas). Server render assumes motion is allowed.
  */
 export function usePrefersReducedMotion() {
   return useSyncExternalStore(

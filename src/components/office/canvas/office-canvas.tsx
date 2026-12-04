@@ -1,0 +1,342 @@
+"use client"
+
+import { useEffect, useImperativeHandle, useRef, useState } from "react"
+
+import type { EmployeeStatus } from "@/config/employee-status"
+import {
+  officeEmployees,
+  type OfficeEmployeeId,
+  type ViewMode,
+} from "@/config/office"
+import type { Theme } from "@/lib/office-art/palette"
+import type { LiveStore } from "@/lib/office-live"
+import type { Movement } from "@/lib/office-movement"
+import { cn } from "@/lib/utils"
+
+import { OfficeRenderer, type FrameInfo } from "./renderer"
+
+/** Imperative camera API used by the DOM control buttons. */
+export type CameraApi = {
+  zoom: (direction: 1 | -1) => void
+  reset: () => void
+}
+
+export type OfficeCanvasProps = {
+  statuses: Record<OfficeEmployeeId, EmployeeStatus>
+  movement: Record<OfficeEmployeeId, Movement>
+  /** When each status last changed (performance.now() ms), read at draw time. */
+  statusChangedAt: React.RefObject<Record<OfficeEmployeeId, number>>
+  selectedId: OfficeEmployeeId | null
+  view: ViewMode
+  theme: Theme
+  reducedMotion: boolean
+  inboxCount: number
+  live: React.RefObject<LiveStore>
+  cameraRef: React.Ref<CameraApi>
+  onSelect: (id: OfficeEmployeeId | null) => void
+  onArrive: (id: OfficeEmployeeId, routeId: number) => void
+  /** Tooltip text for an employee (name is shown separately). */
+  tooltipFor: (id: OfficeEmployeeId) => string
+  /** The status card element, positioned beside the selected employee. */
+  cardRef: React.RefObject<HTMLElement | null>
+}
+
+type Labels = Partial<Record<OfficeEmployeeId, HTMLSpanElement | null>>
+
+const DRAG_THRESHOLD = 5
+const WHEEL_STEP = 60
+
+/**
+ * The 2D office: a pixel-art canvas plus DOM overlays. Loaded with
+ * next/dynamic (ssr: false) so the renderer chunk only loads on /office.
+ * The canvas is decorative (aria-hidden); every action is in the DOM.
+ */
+export default function OfficeCanvas(props: OfficeCanvasProps) {
+  const {
+    statuses,
+    movement,
+    statusChangedAt,
+    selectedId,
+    view,
+    theme,
+    reducedMotion,
+    inboxCount,
+    live,
+    cameraRef,
+    onSelect,
+    onArrive,
+    tooltipFor,
+    cardRef,
+  } = props
+  const host = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const renderer = useRef<OfficeRenderer | null>(null)
+  const labels = useRef<Labels>({})
+  const tooltip = useRef<HTMLDivElement>(null)
+  const [hoveredId, setHoveredId] = useState<OfficeEmployeeId | null>(null)
+  const hovered = useRef<OfficeEmployeeId | null>(null)
+  const selected = useRef(selectedId)
+  const callbacks = useRef({ onArrive, onSelect })
+
+  useEffect(() => {
+    callbacks.current = { onArrive, onSelect }
+    selected.current = selectedId
+    hovered.current = hoveredId
+  })
+
+  // Overlays follow the people on every drawn frame (no React state per frame).
+  const placeOverlays = (info: FrameInfo) => {
+    for (const e of officeEmployees) {
+      const el = labels.current[e.id]
+      const p = info.people[e.id]
+      if (!el || !p) continue
+      el.style.setProperty("opacity", p.visible ? "1" : "0")
+      el.style.setProperty(
+        "transform",
+        `translate(-50%, 0) translate(${p.x.toFixed(1)}px, ${(p.y + 4).toFixed(1)}px)`,
+      )
+    }
+    const tip = tooltip.current
+    const hoveredPerson = hovered.current ? info.people[hovered.current] : null
+    if (tip) {
+      if (hoveredPerson && hovered.current !== selected.current) {
+        tip.style.setProperty("opacity", "1")
+        tip.style.setProperty(
+          "transform",
+          `translate(-50%, -100%) translate(${hoveredPerson.x.toFixed(1)}px, ${(hoveredPerson.top - 18).toFixed(1)}px)`,
+        )
+      } else tip.style.setProperty("opacity", "0")
+    }
+    const card = cardRef.current
+    const person = selected.current ? info.people[selected.current] : null
+    if (card && person) {
+      // Beside the employee; flips sides near the edge, stays inside the view.
+      const w = card.offsetWidth
+      const h = card.offsetHeight
+      const gap = 14 * Math.max(1, info.zoom / 2)
+      let x = person.x + gap
+      if (x + w > info.width - 8) x = person.x - gap - w
+      x = Math.max(8, Math.min(info.width - w - 8, x))
+      const y = Math.max(8, Math.min(info.height - h - 8, person.top - 10))
+      card.style.setProperty("--card-x", `${x.toFixed(1)}px`)
+      card.style.setProperty("--card-y", `${y.toFixed(1)}px`)
+      card.dataset.side = x < person.x ? "left" : "right"
+    }
+  }
+  const placeRef = useRef(placeOverlays)
+  useEffect(() => {
+    placeRef.current = placeOverlays
+  })
+
+  // Create the renderer once.
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const r = new OfficeRenderer(el, live.current, {
+      onArrive: (id, routeId) => callbacks.current.onArrive(id, routeId),
+      onFrame: (info) => placeRef.current(info),
+    })
+    renderer.current = r
+    ;(window as unknown as { __deskverseOffice?: unknown }).__deskverseOffice =
+      r.stats
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      r.resize(width, height, window.devicePixelRatio)
+    })
+    if (host.current) observer.observe(host.current)
+    return () => {
+      observer.disconnect()
+      r.destroy()
+      renderer.current = null
+    }
+  }, [live])
+
+  useEffect(() => {
+    renderer.current?.setTheme(theme)
+  }, [theme])
+
+  useEffect(() => {
+    renderer.current?.update({
+      statuses,
+      movement,
+      statusChangedAt: statusChangedAt.current,
+      selectedId,
+      hoveredId,
+      view,
+      reducedMotion,
+      inboxCount,
+    })
+  }, [
+    statuses,
+    movement,
+    statusChangedAt,
+    selectedId,
+    hoveredId,
+    view,
+    reducedMotion,
+    inboxCount,
+  ])
+
+  useImperativeHandle(
+    cameraRef,
+    () => ({
+      zoom: (direction) => renderer.current?.zoom(direction),
+      reset: () => renderer.current?.reset(),
+    }),
+    [],
+  )
+
+  // ── Pointer input: drag to pan, wheel / pinch to zoom, click to select ────
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const pinch = useRef<number | null>(null)
+  const wheel = useRef(0)
+
+  const local = (e: { clientX: number; clientY: number }): [number, number] => {
+    const rect = canvas.current!.getBoundingClientRect()
+    return [e.clientX - rect.left, e.clientY - rect.top]
+  }
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const [x, y] = local(e)
+    pointers.current.set(e.pointerId, { x, y })
+    if (pointers.current.size === 1) drag.current = { x, y, moved: false }
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      pinch.current = Math.hypot(a.x - b.x, a.y - b.y)
+      if (drag.current) drag.current.moved = true
+    }
+  }
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const [x, y] = local(e)
+    const r = renderer.current
+    if (!r) return
+    const known = pointers.current.get(e.pointerId)
+    if (known) {
+      if (pointers.current.size === 2 && pinch.current) {
+        pointers.current.set(e.pointerId, { x, y })
+        const [a, b] = [...pointers.current.values()]
+        const distance = Math.hypot(a.x - b.x, a.y - b.y)
+        const ratio = distance / pinch.current
+        if (ratio > 1.35 || ratio < 0.74) {
+          r.zoom(ratio > 1 ? 1 : -1, [(a.x + b.x) / 2, (a.y + b.y) / 2])
+          pinch.current = distance
+        }
+        return
+      }
+      const d = drag.current
+      if (d && (d.moved || Math.hypot(x - d.x, y - d.y) > DRAG_THRESHOLD)) {
+        d.moved = true
+        r.panBy(x - known.x, y - known.y)
+      }
+      pointers.current.set(e.pointerId, { x, y })
+      return
+    }
+    if (e.pointerType === "mouse") {
+      const id = r.hitTest(x, y)
+      if (id !== hovered.current) {
+        hovered.current = id
+        setHoveredId(id)
+      }
+    }
+  }
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const d = drag.current
+    pointers.current.delete(e.pointerId)
+    if (pointers.current.size < 2) pinch.current = null
+    if (pointers.current.size > 0) return
+    drag.current = null
+    if (d && !d.moved) {
+      const [x, y] = local(e)
+      callbacks.current.onSelect(renderer.current?.hitTest(x, y) ?? null)
+    }
+  }
+
+  const onPointerLeave = () => {
+    if (hovered.current) {
+      hovered.current = null
+      setHoveredId(null)
+    }
+  }
+
+  // Wheel zoom needs a non-passive listener to keep the page from scrolling.
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      wheel.current += e.deltaY
+      if (Math.abs(wheel.current) < WHEEL_STEP) return
+      const rect = el.getBoundingClientRect()
+      renderer.current?.zoom(wheel.current < 0 ? 1 : -1, [
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+      ])
+      wheel.current = 0
+    }
+    el.addEventListener("wheel", onWheel, { passive: false })
+    return () => el.removeEventListener("wheel", onWheel)
+  }, [])
+
+  return (
+    <div ref={host} className="relative h-full w-full overflow-hidden">
+      <canvas
+        ref={canvas}
+        aria-hidden="true"
+        data-testid="office-canvas"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerLeave={onPointerLeave}
+        className={cn(
+          "absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]",
+          hoveredId ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
+        )}
+      />
+
+      {/* Decorative nameplates and tooltip (the DOM list carries the names). */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        {officeEmployees.map((employee) => (
+          <span
+            key={employee.id}
+            data-nameplate={employee.id}
+            ref={(el) => {
+              labels.current[employee.id] = el
+            }}
+            className={cn(
+              "absolute top-0 left-0 rounded-full px-1.5 py-px text-[10px] leading-4 font-semibold whitespace-nowrap opacity-0 shadow-flat ring-1 select-none",
+              employee.id === selectedId
+                ? "bg-primary text-primary-foreground ring-primary"
+                : "bg-surface/90 text-foreground ring-border",
+            )}
+          >
+            {employee.name}
+          </span>
+        ))}
+        <div
+          ref={tooltip}
+          data-office-tooltip=""
+          className="absolute top-0 left-0 max-w-56 rounded-lg bg-popover px-2.5 py-1.5 text-xs text-popover-foreground opacity-0 shadow-raised ring-1 ring-border transition-opacity motion-reduce:transition-none"
+        >
+          {hoveredId ? (
+            <>
+              <span className="block font-semibold">
+                {officeEmployees.find((e) => e.id === hoveredId)?.name}
+              </span>
+              <span className="block text-muted-foreground">
+                {tooltipFor(hoveredId)}
+              </span>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}

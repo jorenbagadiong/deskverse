@@ -1,5 +1,5 @@
 /**
- * Simulated task state machine for the 3D office.
+ * Simulated task state machine for the office (Demo mode).
  *
  * Everything here is SIMULATED: no agent runs, nothing is sent anywhere.
  * The reducer is the single integration point for real agent workflows later:
@@ -32,8 +32,16 @@ import {
   deskNode,
   getNode,
   planRoute,
+  spotsFor,
   type DestinationKind,
 } from "./office-navigation"
+import {
+  chooseRoamReason,
+  nextRandom,
+  RETURN_CHANCE,
+  ROAM_DESTINATIONS,
+  ROAM_REASONS,
+} from "./office-roam"
 
 export type SimulatedAction = {
   id: string
@@ -113,12 +121,16 @@ export type OfficeState = {
   /** Physical movement, independent of task status. */
   movement: Record<OfficeEmployeeId, Movement>
   activity: ActivityEntry[]
+  /** The last few entries per employee (status card "Recent"). */
+  recent: Record<OfficeEmployeeId, ActivityEntry[]>
   nextActivityId: number
   nextRouteId: number
-  /** Optional ambient wandering (off by default). */
+  /** Free roam: idle employees get up and wander with a purpose. */
   wander: boolean
   tick: number
   wanderCursor: number
+  /** Seeded random source for free roam (deterministic). */
+  seed: number
 }
 
 export type OfficeAction =
@@ -147,10 +159,14 @@ export type OfficeAction =
   | { type: "ambientTick"; instant?: boolean }
 
 export const MAX_ACTIVITY = 4
-/** Ambient ticks an employee stays on a break before heading back. */
+/** Recent entries kept per employee for the status card. */
+export const MAX_RECENT = 4
+/** Ambient ticks an employee stays at a roam stop before moving on. */
 export const BREAK_TICKS = 3
 
-export function createInitialOfficeState(): OfficeState {
+export function createInitialOfficeState(
+  options: { wander?: boolean; seed?: number } = {},
+): OfficeState {
   return {
     selectedId: null,
     view: "office",
@@ -164,11 +180,15 @@ export function createInitialOfficeState(): OfficeState {
       ]),
     ) as Record<OfficeEmployeeId, Movement>,
     activity: [],
+    recent: Object.fromEntries(
+      officeEmployees.map((e) => [e.id, [] as ActivityEntry[]]),
+    ) as Record<OfficeEmployeeId, ActivityEntry[]>,
     nextActivityId: 1,
     nextRouteId: 1,
-    wander: false,
+    wander: options.wander ?? false,
     tick: 0,
     wanderCursor: 0,
+    seed: options.seed ?? 20261204,
   }
 }
 
@@ -189,8 +209,29 @@ function log(
   return {
     ...state,
     activity: [full, ...state.activity].slice(0, MAX_ACTIVITY),
+    recent: {
+      ...state.recent,
+      [entry.employeeId]: [full, ...state.recent[entry.employeeId]].slice(
+        0,
+        MAX_RECENT,
+      ),
+    },
     nextActivityId: state.nextActivityId + 1,
   }
+}
+
+const titleCase = (id: string) => `${id[0].toUpperCase()}${id.slice(1)}`
+
+function walkMessage(
+  name: string,
+  destination: DestinationKind,
+  target: string,
+) {
+  if (destination === "visit")
+    return `${name} is walking over to ${titleCase(target.slice("visit:".length))}'s office for a chat.`
+  if (destination === "desk")
+    return `${name} is walking back to their workstation.`
+  return `${name} is walking to the ${DESTINATION_LABEL[destination]}.`
 }
 
 /** Sends an employee towards a desk, spot or seat (or straight there when instant). */
@@ -200,9 +241,12 @@ function moveTo(
   destination: DestinationKind,
   from?: LiveLocation,
   instant = false,
+  /** A specific free spot to prefer (free roam picks which colleague to visit). */
+  prefer?: string,
 ): OfficeState {
   const current = state.movement[id]
-  const target = freeSpot(destination, id, state.movement)
+  const free = freeSpot(destination, id, state.movement)
+  const target = prefer && free && isFree(state, id, prefer) ? prefer : free
   if (!target) return state
   if (current.kind === "at" && current.node === target) return state
   if (current.kind === "walking" && current.target === target) return state
@@ -242,8 +286,53 @@ function moveTo(
     employeeId: id,
     kind: "movement",
     activity: "walking",
-    message: `${name} is walking to the ${DESTINATION_LABEL[destination]}.`,
+    message: walkMessage(name, destination, target),
   })
+}
+
+/** Whether a spot is unclaimed by anyone else. */
+function isFree(state: OfficeState, id: OfficeEmployeeId, spot: string) {
+  return Object.entries(state.movement).every(([other, m]) => {
+    if (other === id) return true
+    const claimed =
+      m.kind === "at" ? m.node : m.kind === "walking" ? m.target : null
+    return claimed !== spot
+  })
+}
+
+/** Roam destinations that still have a free spot for this employee. */
+function roamOptions(state: OfficeState, id: OfficeEmployeeId) {
+  return new Set(
+    ROAM_REASONS.map((r) => r.destination).filter(
+      (d) => freeSpot(d, id, state.movement) !== null,
+    ),
+  )
+}
+
+/** Statuses that may roam: never working (at desk means busy) or waiting (hand up). */
+const mayRoam = (status: EmployeeStatus) =>
+  status === "idle" || status === "completed"
+
+/** Sends someone on a roam: a weighted reason, then a free spot for it. */
+function roam(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  instant: boolean | undefined,
+  exclude?: DestinationKind,
+): OfficeState {
+  let { value, seed } = nextRandom(state.seed)
+  const choice = chooseRoamReason(value, roamOptions(state, id), exclude)
+  let next: OfficeState = { ...state, seed }
+  if (!choice) return next
+  // Which colleague to visit (or which spot) is part of the same roll.
+  let prefer: string | undefined
+  if (choice.destination === "visit") {
+    ;({ value, seed } = nextRandom(seed))
+    const free = spotsFor("visit", id).filter((s) => isFree(next, id, s))
+    prefer = free[Math.floor(value * free.length)]
+    next = { ...next, seed }
+  }
+  return moveTo(next, id, choice.destination, undefined, instant, prefer)
 }
 
 const currentRoom = (
@@ -366,31 +455,40 @@ export function officeReducer(
       if (!state.wander) return state
       const tick = state.tick + 1
       let next: OfficeState = { ...state, tick }
-      // 1. Someone who has had a long enough break heads back to their desk.
+      // 1. Someone who has stayed at a roam stop long enough moves on: back
+      //    to their office, or on to another reason to be up.
       const done = officeEmployees.find((e) => {
         const m = next.movement[e.id]
         const spot = m.kind === "at" ? getNode(m.node).spot : undefined
         return (
           m.kind === "at" &&
-          (spot === "pantry" || spot === "lounge") &&
+          spot !== undefined &&
+          ROAM_DESTINATIONS.has(spot) &&
           tick - m.since >= BREAK_TICKS
         )
       })
-      if (done) return moveTo(next, done.id, "desk", undefined, action.instant)
-      // 2. Otherwise the next idle (or finished) employee at their desk takes a break.
+      if (done) {
+        const { value, seed } = nextRandom(next.seed)
+        next = { ...next, seed }
+        const m = next.movement[done.id]
+        const here = m.kind === "at" ? getNode(m.node).spot : undefined
+        if (value < RETURN_CHANCE || !mayRoam(next.statuses[done.id]))
+          return moveTo(next, done.id, "desk", undefined, action.instant)
+        const roamed = roam(next, done.id, action.instant, here)
+        return roamed.movement[done.id] === m
+          ? moveTo(roamed, done.id, "desk", undefined, action.instant)
+          : roamed
+      }
+      // 2. Otherwise the next idle (or finished) employee at their desk gets up.
       for (let i = 0; i < officeEmployees.length; i++) {
         const index = (state.wanderCursor + i) % officeEmployees.length
         const e = officeEmployees[index]
-        const status = next.statuses[e.id]
         if (
-          (status === "idle" || status === "completed") &&
+          mayRoam(next.statuses[e.id]) &&
           isAtDesk(next.movement[e.id], e.id)
         ) {
-          // Alternate between the pantry and the lounge.
-          const destination: DestinationKind =
-            index % 2 === 0 ? "pantry" : "lounge"
           next = { ...next, wanderCursor: index + 1 }
-          return moveTo(next, e.id, destination, undefined, action.instant)
+          return roam(next, e.id, action.instant)
         }
       }
       return next

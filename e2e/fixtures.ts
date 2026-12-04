@@ -18,9 +18,10 @@ export function allowConsoleError(page: Page, pattern: RegExp) {
 }
 
 /**
- * `test` with two extras:
+ * `test` with extras:
  * - every test fails if the page logs an error or warning (hydration errors included)
- * - WebGL draw calls are counted on window.__draws so tests can verify on-demand rendering
+ * - the office renderer's frame counter (window.__deskverseOffice.frames) lets
+ *   tests verify on-demand rendering
  */
 export const test = base.extend<{ consoleProblems: string[] }>({
   consoleProblems: [
@@ -42,26 +43,6 @@ export const test = base.extend<{ consoleProblems: string[] }>({
       page.on("pageerror", (error) =>
         problems.push(`pageerror: ${error.message}`),
       )
-      await page.addInitScript(() => {
-        const w = window as unknown as { __draws: number }
-        w.__draws = 0
-        for (const proto of [
-          window.WebGL2RenderingContext?.prototype,
-          window.WebGLRenderingContext?.prototype,
-        ]) {
-          if (!proto) continue
-          for (const fn of ["drawElements", "drawArrays"] as const) {
-            const original = proto[fn] as (...args: unknown[]) => unknown
-            ;(proto as unknown as Record<string, unknown>)[fn] = function (
-              this: unknown,
-              ...args: unknown[]
-            ) {
-              w.__draws++
-              return original.apply(this, args)
-            }
-          }
-        }
-      })
       await use(problems)
       expect(problems, "console errors or warnings").toEqual([])
       const unused = (allowances.get(page) ?? []).filter((a) => !a.seen)
@@ -79,51 +60,82 @@ export { expect }
 export const officeView = (page: Page) =>
   page.getByRole("region", { name: "Office view" })
 
+/** The office renderer's statistics, exposed for tests and measurements. */
+type OfficeStats = { frames: number; drawMs: number[]; frameMs: number[] }
+
 export async function openOffice(
   page: Page,
-  { theme }: { theme?: "light" | "dark" } = {},
+  { theme, roam = false }: { theme?: "light" | "dark"; roam?: boolean } = {},
 ) {
   if (theme)
     await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
   await page.goto("/office")
-  await expect(officeView(page).locator("canvas")).toBeVisible()
+  await expect(officeView(page).getByTestId("office-canvas")).toBeVisible()
   await page.waitForFunction(
-    () => (window as unknown as { __draws: number }).__draws > 0,
+    () =>
+      ((window as unknown as { __deskverseOffice?: OfficeStats })
+        .__deskverseOffice?.frames ?? 0) > 0,
   )
+  // Free roam is on by default; most tests want everyone to stay put.
+  if (!roam) {
+    const roamSwitch = page.getByRole("switch", { name: /Free roam/ })
+    if (await roamSwitch.isChecked()) await roamSwitch.click()
+    await expect(roamSwitch).not.toBeChecked()
+  }
+  // Back to the office (the switch sits below it).
+  await page.evaluate(() => window.scrollTo(0, 0))
 }
 
-export const draws = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __draws: number }).__draws)
+/** Frames the office renderer has drawn so far. */
+export const frames = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __deskverseOffice?: OfficeStats })
+        .__deskverseOffice?.frames ?? 0,
+  )
 
-/** Waits until the scene stops rendering (camera and transition tweens finished). */
+export const officeStats = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __deskverseOffice: OfficeStats })
+        .__deskverseOffice,
+  )
+
+/** Waits until the office stops drawing (camera tweens and walks finished). */
 export async function waitForIdleScene(
   page: Page,
   quietMs = 800,
   timeoutMs = 15_000,
 ) {
   const start = Date.now()
-  let last = await draws(page)
+  let last = await frames(page)
   while (Date.now() - start < timeoutMs) {
     await page.waitForTimeout(quietMs)
-    const now = await draws(page)
+    const now = await frames(page)
     if (now === last) return
     last = now
   }
-  throw new Error("scene kept rendering")
+  throw new Error("office kept drawing")
 }
 
+/** The canvas nameplate of an employee (decorative, follows them). */
+export const nameplate = (page: Page, name: string) =>
+  officeView(page).locator(`[data-nameplate="${name.toLowerCase()}"]`)
+
+/** An employee in the Team list (the keyboard way in). */
+export const member = (page: Page, name: string) =>
+  page
+    .getByRole("radiogroup", { name: /Team/ })
+    .getByRole("radio", { name: new RegExp(`^${name}`) })
+
 /**
- * Waits until the camera stops moving, judged by the projected nameplates
- * holding still. Works even while working robots keep the scene animating.
+ * Waits until the camera stops moving, judged by the nameplates holding
+ * still. Works even while typing loops keep the office animating.
  */
 export async function waitForCameraSettled(page: Page, timeoutMs = 15_000) {
   const read = () =>
     page.evaluate(() =>
-      [
-        ...document.querySelectorAll(
-          "section[aria-label='Office view'] [aria-hidden='true'] span",
-        ),
-      ]
+      [...document.querySelectorAll("[data-nameplate]")]
         .map((el) => (el as HTMLElement).style.transform)
         .join("|"),
     )
@@ -136,6 +148,30 @@ export async function waitForCameraSettled(page: Page, timeoutMs = 15_000) {
     last = now
   }
   throw new Error("camera kept moving")
+}
+
+/** Screen point just above an employee's nameplate: their body on the canvas. */
+export async function bodyPoint(page: Page, name: string) {
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const box = await nameplate(page, name).boundingBox()
+  if (!box) throw new Error(`${name}'s nameplate isn't positioned`)
+  // The nameplate hangs 4px under the feet; the body is right above it.
+  return { x: box.x + box.width / 2, y: box.y - 10 }
+}
+
+/**
+ * Records every request that leaves this computer (anything but localhost,
+ * 127.0.0.1, data: and blob:). Local-first: the office must make none.
+ */
+export function trackExternalRequests(page: Page) {
+  const external: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.protocol === "data:" || url.protocol === "blob:") return
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      external.push(request.url())
+  })
+  return external
 }
 
 /** Removes hover/focus styling from overlays before pixel comparisons. */
@@ -165,10 +201,18 @@ export const SEVEN = [
 /** Accessible names of the room view buttons. */
 export const ROOM_VIEWS = [
   "Entire office",
-  "Operations Room",
+  "Operations",
   "Pantry",
   "Gaming & Rest Lounge",
   "Meeting Room",
+  "Reception",
+  "Scout's office",
+  "Quill's office",
+  "Pixel's office",
+  "Vera's office",
+  "Tempo's office",
+  "Relay's office",
+  "Ledger's office",
 ] as const
 
 export async function noHorizontalOverflow(page: Page) {

@@ -2,81 +2,82 @@ import type { EmployeeStatus } from "@/config/employee-status"
 import { employees, type Employee } from "@/config/employees"
 
 /**
- * Typed registry of everyone with a desk in Deskverse HQ (DV-002B).
- * Names, roles and identity tokens come from the shared roster in employees.ts;
- * this file adds the office-specific data: desk, character look and simulated
- * task copy, plus the single-floor room layout. The 3D scene, employee list,
- * detail panel and 2D floor plan all render from these arrays.
+ * Typed registry of Deskverse HQ (DV-002C): the seven employees, their
+ * chibi looks and simulated task copy, and the single-floor map of private
+ * and shared rooms. The canvas office, employee list, detail panel, status
+ * card and floor plan all render from these arrays.
+ *
+ * World units are floor tiles. +x runs to the screen's lower right and +z to
+ * its lower left (2:1 isometric), so the back edges of the floor are z = 0
+ * and x = 0 and the front edges are x = OFFICE_BOUNDS.x1 and z = .z1.
  */
 
-/** The four areas of the single-floor office. */
-export type RoomId = "operations" | "pantry" | "lounge" | "meeting"
+export type OfficeEmployeeId =
+  "scout" | "quill" | "pixel" | "vera" | "tempo" | "relay" | "ledger"
+
+/** Shared spaces. "operations" is the hallway ring that links every room. */
+export type SharedRoomId =
+  "operations" | "meeting" | "pantry" | "lounge" | "reception"
+
+/** Every employee has a private, glass-walled office named after them. */
+export type RoomId = SharedRoomId | OfficeEmployeeId
 
 export type RoomBounds = { x0: number; x1: number; z0: number; z1: number }
 
-/**
- * The whole office footprint (scene units, y = 0 everywhere). The front (+z)
- * and right (+x) sides are open, like a cutaway; the back and left outer
- * walls hide when the camera orbits behind them.
- */
-export const OFFICE_BOUNDS: RoomBounds = { x0: -9, x1: 9, z0: -6.5, z1: 6.5 }
+export type WallSide = "north" | "south" | "west" | "east"
 
-/** Back-room partitions: glass walls along z = BACK_ROOMS_Z with doorways. */
-export const BACK_ROOMS_Z = -2.2
+/** One door per walled room: a gap in one wall, between `from` and `to`. */
+export type Door = { wall: WallSide; from: number; to: number }
 
-export const ROOMS: Record<
-  RoomId,
-  { name: string; short: string; bounds: RoomBounds; description: string }
-> = {
-  operations: {
-    name: "Operations Room",
-    short: "Operations",
-    // The open-plan hall in front, including the corridor along the back rooms.
-    bounds: { x0: -9, x1: 9, z0: BACK_ROOMS_Z, z1: 6.5 },
-    description: "All seven workstations",
-  },
-  meeting: {
-    name: "Meeting Room",
-    short: "Meeting",
-    bounds: { x0: -9, x1: -3, z0: -6.5, z1: BACK_ROOMS_Z },
-    description: "Conference table with seats for the whole team",
-  },
-  pantry: {
-    name: "Pantry",
-    short: "Pantry",
-    bounds: { x0: -3, x1: 2.5, z0: -6.5, z1: BACK_ROOMS_Z },
-    description: "Coffee bar, fridge and a high table",
-  },
-  lounge: {
-    name: "Gaming & Rest Lounge",
-    short: "Lounge",
-    bounds: { x0: 2.5, x1: 9, z0: -6.5, z1: BACK_ROOMS_Z },
-    description: "Gaming stations, sofa and a lounge chair",
-  },
+export type FloorKind =
+  "hallway" | "private" | "carpet" | "pantry" | "wood" | "reception"
+
+export type RoomDefinition = {
+  id: RoomId
+  name: string
+  /** Short label for compact controls. */
+  short: string
+  description: string
+  kind: "private" | "shared" | "hallway"
+  bounds: RoomBounds
+  /** Walled rooms have exactly one door facing the hallway. */
+  door: Door | null
+  floor: FloorKind
 }
 
-/** Rooms in plan order (back row west → east, then the Operations Room). */
-export const ROOM_IDS: readonly RoomId[] = [
-  "operations",
-  "pantry",
-  "lounge",
-  "meeting",
-]
+/** The whole floor (the diorama base). */
+export const OFFICE_BOUNDS: RoomBounds = { x0: 0, x1: 28, z0: 0, z1: 20 }
 
-/** The room that contains a floor point, if any. */
-export function roomAt(x: number, z: number): RoomId | null {
-  for (const id of ["meeting", "pantry", "lounge", "operations"] as const) {
-    const b = ROOMS[id].bounds
-    if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return id
+export const PRIVATE_ROOM = { width: 7, depth: 5 } as const
+
+/** Private offices: four along the back (pipeline start), three in front. */
+const TOP_ROW = ["scout", "quill", "pixel", "vera"] as const
+const BOTTOM_ROW = ["ledger", "relay", "tempo"] as const
+
+export function privateRoomBounds(id: OfficeEmployeeId): RoomBounds {
+  const top = TOP_ROW.indexOf(id as (typeof TOP_ROW)[number])
+  if (top >= 0)
+    return {
+      x0: top * PRIVATE_ROOM.width,
+      x1: (top + 1) * PRIVATE_ROOM.width,
+      z0: 0,
+      z1: PRIVATE_ROOM.depth,
+    }
+  const bottom = BOTTOM_ROW.indexOf(id as (typeof BOTTOM_ROW)[number])
+  return {
+    x0: bottom * PRIVATE_ROOM.width,
+    x1: (bottom + 1) * PRIVATE_ROOM.width,
+    z0: OFFICE_BOUNDS.z1 - PRIVATE_ROOM.depth,
+    z1: OFFICE_BOUNDS.z1,
   }
-  return null
 }
 
-/** Where an employee stands relative to their desk center (behind it). */
-export const DESK_STAND_OFFSET_Z = -0.74
+/** Back-row offices open to the south, front-row offices to the north. */
+export const isBackRow = (id: OfficeEmployeeId) =>
+  (TOP_ROW as readonly string[]).includes(id)
 
-/** Camera views: the whole office or one room. */
-export type ViewMode = "office" | RoomId
+/** Door position inside a private office's door wall (local x from x0). */
+export const PRIVATE_DOOR = { from: 4, to: 5.4 } as const
 
 export type WorkstationKind =
   | "research"
@@ -87,42 +88,48 @@ export type WorkstationKind =
   | "publish"
   | "analytics"
 
-/** Composable character design: every employee shares one rig, not one model. */
+/**
+ * Composable chibi office-worker design: every employee shares one sprite
+ * rig; these fields pick layers and palettes (src/lib/office-sprites).
+ */
 export type CharacterLook = {
-  head: "soft" | "tall" | "wide" | "orb" | "capsule" | "screen"
-  headgear:
-    | "explorer-cap"
-    | "quill-fin"
-    | "headset"
-    | "inspector-visor"
-    | "clock-ring"
-    | "antennas"
-    | "glasses"
-  chest:
-    | "satchel"
+  hair:
+    | "messy-cap"
+    | "long-bun"
+    | "messy"
+    | "silver-bun"
+    | "short"
+    | "pigtails"
+    | "short-grey"
+  outfit: "shirt" | "collar-top" | "blazer" | "vest-tie"
+  glasses: boolean
+  /** Small extra that keeps the silhouette readable when faces are tiny. */
+  extra:
+    "backpack" | "headphones" | "lanyard" | "watch" | "messenger-bag" | null
+  prop:
+    | "magnifier"
     | "notebook"
-    | "film-belt"
-    | "shield"
-    | "clock"
-    | "messenger-bag"
-    | "chart-display"
-  build: "standard" | "slim" | "sturdy"
+    | "camera"
+    | "clipboard"
+    | "planner"
+    | "parcel"
+    | "tablet"
   /** Resting eye shape: the core of each personality. */
   eyes: "round" | "pill" | "half" | "narrow"
   mouth: "smile" | "flat" | "grin"
 }
 
 export type OfficeEmployeeDefinition = {
-  id: "scout" | "quill" | "pixel" | "vera" | "tempo" | "relay" | "ledger"
+  id: OfficeEmployeeId
   agentTitle: string
   summary: string
   personality: string
-  /** Bright identity color for 3D glow; equals the dark-theme `--identity-*` token. */
+  /** Bright identity color; equals the dark-theme `--identity-*` token. */
   glow: string
   workstation: WorkstationKind
   look: CharacterLook
-  /** Desk position in the Operations Room, in scene units: [x, z]. */
-  desk: readonly [number, number]
+  /** Plaque by the office door, e.g. "SCOUT · RESEARCH". */
+  plaque: string
   initialStatus: EmployeeStatus
   /** Simulated task description shown for each state. */
   tasks: Record<EmployeeStatus, string>
@@ -130,8 +137,6 @@ export type OfficeEmployeeDefinition = {
 
 export type OfficeEmployee = OfficeEmployeeDefinition &
   Pick<Employee, "name" | "role" | "colorToken">
-
-export type OfficeEmployeeId = OfficeEmployeeDefinition["id"]
 
 const definitions: OfficeEmployeeDefinition[] = [
   {
@@ -142,14 +147,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#2dd4bf",
     workstation: "research",
     look: {
-      head: "soft",
-      headgear: "explorer-cap",
-      chest: "satchel",
-      build: "standard",
+      hair: "messy-cap",
+      outfit: "shirt",
+      glasses: false,
+      extra: "backpack",
+      prop: "magnifier",
       eyes: "round",
       mouth: "smile",
     },
-    desk: [-6.3, 0.6],
+    plaque: "SCOUT · RESEARCH",
     initialStatus: "working",
     tasks: {
       idle: "Waiting for a research request.",
@@ -167,14 +173,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#c084fc",
     workstation: "writing",
     look: {
-      head: "tall",
-      headgear: "quill-fin",
-      chest: "notebook",
-      build: "slim",
+      hair: "long-bun",
+      outfit: "collar-top",
+      glasses: true,
+      extra: null,
+      prop: "notebook",
       eyes: "half",
       mouth: "flat",
     },
-    desk: [-2.1, 0.6],
+    plaque: "QUILL · WRITING",
     initialStatus: "idle",
     tasks: {
       idle: "Waiting for a research brief.",
@@ -192,14 +199,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#fb923c",
     workstation: "video",
     look: {
-      head: "screen",
-      headgear: "headset",
-      chest: "film-belt",
-      build: "standard",
+      hair: "messy",
+      outfit: "shirt",
+      glasses: false,
+      extra: "headphones",
+      prop: "camera",
       eyes: "pill",
       mouth: "grin",
     },
-    desk: [2.1, 0.6],
+    plaque: "PIXEL · VIDEO",
     initialStatus: "waiting",
     tasks: {
       idle: "Waiting for an approved script.",
@@ -217,14 +225,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#60a5fa",
     workstation: "review",
     look: {
-      head: "soft",
-      headgear: "inspector-visor",
-      chest: "shield",
-      build: "standard",
+      hair: "silver-bun",
+      outfit: "blazer",
+      glasses: true,
+      extra: "lanyard",
+      prop: "clipboard",
       eyes: "narrow",
       mouth: "flat",
     },
-    desk: [6.3, 0.6],
+    plaque: "VERA · QUALITY",
     initialStatus: "idle",
     tasks: {
       idle: "Waiting for the next deliverable.",
@@ -242,14 +251,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#a78bfa",
     workstation: "schedule",
     look: {
-      head: "orb",
-      headgear: "clock-ring",
-      chest: "clock",
-      build: "standard",
+      hair: "short",
+      outfit: "collar-top",
+      glasses: false,
+      extra: "watch",
+      prop: "planner",
       eyes: "half",
       mouth: "smile",
     },
-    desk: [-4.2, 4.0],
+    plaque: "TEMPO · SCHEDULE",
     initialStatus: "idle",
     tasks: {
       idle: "Calendar is up to date.",
@@ -267,14 +277,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#fb7185",
     workstation: "publish",
     look: {
-      head: "capsule",
-      headgear: "antennas",
-      chest: "messenger-bag",
-      build: "slim",
+      hair: "pigtails",
+      outfit: "shirt",
+      glasses: false,
+      extra: "messenger-bag",
+      prop: "parcel",
       eyes: "round",
       mouth: "grin",
     },
-    desk: [0, 4.0],
+    plaque: "RELAY · PUBLISH",
     initialStatus: "working",
     tasks: {
       idle: "Outbox is empty.",
@@ -292,14 +303,15 @@ const definitions: OfficeEmployeeDefinition[] = [
     glow: "#fbbf24",
     workstation: "analytics",
     look: {
-      head: "wide",
-      headgear: "glasses",
-      chest: "chart-display",
-      build: "sturdy",
+      hair: "short-grey",
+      outfit: "vest-tie",
+      glasses: true,
+      extra: null,
+      prop: "tablet",
       eyes: "pill",
       mouth: "flat",
     },
-    desk: [4.2, 4.0],
+    plaque: "LEDGER · ANALYTICS",
     initialStatus: "completed",
     tasks: {
       idle: "Dashboards are current.",
@@ -332,3 +344,112 @@ export function getOfficeEmployee(id: OfficeEmployeeId): OfficeEmployee {
   if (!employee) throw new Error(`Unknown office employee "${id}"`)
   return employee
 }
+
+export const OFFICE_EMPLOYEE_IDS = officeEmployees.map((e) => e.id)
+
+// ── Rooms ─────────────────────────────────────────────────────────────────────
+
+const privateRoom = (e: OfficeEmployeeDefinition): RoomDefinition => {
+  const bounds = privateRoomBounds(e.id)
+  const back = isBackRow(e.id)
+  return {
+    id: e.id,
+    name: `${e.id[0].toUpperCase()}${e.id.slice(1)}'s office`,
+    short: `${e.id[0].toUpperCase()}${e.id.slice(1)}`,
+    description: e.plaque,
+    kind: "private",
+    bounds,
+    door: {
+      wall: back ? "south" : "north",
+      from: bounds.x0 + PRIVATE_DOOR.from,
+      to: bounds.x0 + PRIVATE_DOOR.to,
+    },
+    floor: "private",
+  }
+}
+
+const sharedRooms: RoomDefinition[] = [
+  {
+    id: "operations",
+    name: "Operations",
+    short: "Operations",
+    description: "The hallway that links every room: the handoff route",
+    kind: "hallway",
+    // Framed by the room view: the hallway ring west of reception, with the
+    // shared rooms inside it. (roomAt() counts any hallway tile as here.)
+    bounds: { x0: 0, x1: 23, z0: 5, z1: 15 },
+    door: null,
+    floor: "hallway",
+  },
+  {
+    id: "meeting",
+    name: "Meeting Room",
+    short: "Meeting",
+    description: "Conference table with eight seats and a screen",
+    kind: "shared",
+    bounds: { x0: 0, x1: 8, z0: 7, z1: 13 },
+    door: { wall: "north", from: 5.6, to: 7 },
+    floor: "carpet",
+  },
+  {
+    id: "pantry",
+    name: "Pantry",
+    short: "Pantry",
+    description: "Coffee island, fridge and a high table",
+    kind: "shared",
+    bounds: { x0: 8, x1: 14, z0: 7, z1: 13 },
+    door: { wall: "north", from: 9, to: 10.4 },
+    floor: "pantry",
+  },
+  {
+    id: "lounge",
+    name: "Gaming & Rest Lounge",
+    short: "Lounge",
+    description: "Three gaming stations, a sofa, a lounge chair and an arcade",
+    kind: "shared",
+    bounds: { x0: 14, x1: 21, z0: 7, z1: 13 },
+    door: { wall: "north", from: 14.6, to: 16 },
+    floor: "wood",
+  },
+  {
+    id: "reception",
+    name: "Reception",
+    short: "Reception",
+    description: "Front desk with the approval inbox",
+    kind: "shared",
+    bounds: { x0: 23, x1: 28, z0: 8.5, z1: 14.5 },
+    door: { wall: "west", from: 10.8, to: 12.2 },
+    floor: "reception",
+  },
+]
+
+export const ROOMS: Record<RoomId, RoomDefinition> = Object.fromEntries(
+  [...sharedRooms, ...definitions.map(privateRoom)].map((r) => [r.id, r]),
+) as Record<RoomId, RoomDefinition>
+
+/** Rooms in switcher order: shared spaces, then the private offices. */
+export const ROOM_IDS: readonly RoomId[] = [
+  "operations",
+  "pantry",
+  "lounge",
+  "meeting",
+  "reception",
+  ...definitions.map((d) => d.id),
+]
+
+/** Rooms with glass walls (everything except the hallway). */
+export const WALLED_ROOMS = ROOM_IDS.map((id) => ROOMS[id]).filter(
+  (r) => r.kind !== "hallway",
+)
+
+const inside = (b: RoomBounds, x: number, z: number) =>
+  x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1
+
+/** The room that contains a floor point; the hallway counts as Operations. */
+export function roomAt(x: number, z: number): RoomId | null {
+  for (const room of WALLED_ROOMS) if (inside(room.bounds, x, z)) return room.id
+  return inside(OFFICE_BOUNDS, x, z) ? "operations" : null
+}
+
+/** Camera views: the whole office or one room. */
+export type ViewMode = "office" | RoomId

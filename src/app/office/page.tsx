@@ -5,7 +5,7 @@ import { brand } from "@/config/brand"
 
 export const metadata: Metadata = {
   title: "Office",
-  description: `Interactive 3D office where the ${brand.name} AI team works (simulated).`,
+  description: `A pixel-art office where the ${brand.name} AI team works (simulated).`,
 }
 
 export default function OfficePage() {
@@ -13,14 +13,14 @@ export default function OfficePage() {
     <div className="py-stack sm:py-10">
       <header className="mx-auto mb-stack flex max-w-content flex-col gap-2 px-gutter sm:px-gutter-lg">
         <p className="text-eyebrow text-primary uppercase">
-          DV-002 · Virtual office
+          DV-002C · Virtual office
         </p>
         <h1 className="text-headline">The {brand.name} office</h1>
         <p className="max-w-2xl text-muted-foreground">
-          Meet the seven-robot team across two floors of {brand.name} HQ. Select
-          anyone to see what they&apos;re doing, try simulated actions, or send
-          them for a coffee in the pantry or a rest in the lounge. Nothing here
-          runs a real AI agent.
+          Meet the seven-person team in {brand.name} HQ: everyone has a private
+          glass-walled office, and the pantry, lounge and meeting room are down
+          the hall. Click anyone to see what they&apos;re doing. In this demo
+          the statuses are simulated: nothing here runs a real AI agent.
         </p>
       </header>
       {/* The simulation uses the full page width; cards sit below it. */}

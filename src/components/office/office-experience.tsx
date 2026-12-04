@@ -4,7 +4,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import {
-  Box,
+  Building2,
   LoaderCircle,
   Map as MapIcon,
   Maximize,
@@ -16,13 +16,13 @@ import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   getOfficeEmployee,
-  type RoomId,
+  OFFICE_EMPLOYEE_IDS,
   type OfficeEmployeeId,
+  type RoomId,
   type ViewMode,
 } from "@/config/office"
 import { useFullscreen } from "@/hooks/use-fullscreen"
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion"
-import { useWebGLSupport } from "@/hooks/use-webgl-support"
 import {
   createLiveStore,
   liveLocation,
@@ -30,67 +30,94 @@ import {
   type LiveStore,
 } from "@/lib/office-live"
 import {
-  roomOf,
   locationLabel,
   movementOptions,
+  roomOf,
   type DestinationOption,
 } from "@/lib/office-movement"
 import {
   createInitialOfficeState,
   officeReducer,
 } from "@/lib/office-simulation"
+import { statusCardModel, tooltipLine } from "@/lib/office-status-card"
 import { cn } from "@/lib/utils"
 
 import { ActivityFeed } from "./activity-feed"
 import { CameraControls } from "./camera-controls"
+import type { CameraApi } from "./canvas/office-canvas"
 import { EmployeeDetails } from "./employee-details"
 import { EmployeeList } from "./employee-list"
 import { OfficeMap } from "./office-map"
 import { RoomSwitcher } from "./room-switcher"
 import { SceneErrorBoundary } from "./scene-error-boundary"
-import type { CameraApi } from "./scene/camera-rig"
 import { SimulatedTag } from "./simulated-tag"
+import { StatusCard } from "./status-card"
 
-// three.js + R3F live in their own chunk, loaded only in the browser.
-const OfficeScene = dynamic(() => import("./scene/office-scene"), {
+// The canvas renderer lives in its own chunk, loaded only in the browser.
+const OfficeCanvas = dynamic(() => import("./canvas/office-canvas"), {
   ssr: false,
-  loading: () => <SceneLoading />,
+  loading: () => <OfficeLoading />,
 })
 
-type Display = "3d" | "2d"
+type Display = "office" | "plan"
 
-/** How often optional ambient wandering considers sending someone on a break. */
-export const WANDER_INTERVAL_MS = 7000
+/** How often free roam considers getting someone up (or moving them on). */
+export const WANDER_INTERVAL_MS = 4000
 
 export function OfficeExperience() {
-  const [state, dispatch] = useReducer(
-    officeReducer,
-    undefined,
-    createInitialOfficeState,
+  const [state, dispatch] = useReducer(officeReducer, undefined, () =>
+    // Free roam is on: idle colleagues get up with a purpose.
+    createInitialOfficeState({ wander: true }),
   )
-  // Live, per-frame positions written by the 3D scene (a mutable Map, not React state).
+  // Live, per-frame positions written by the canvas (a mutable Map, not React state).
   const [live] = useState<React.RefObject<LiveStore>>(() => ({
     current: createLiveStore(createInitialOfficeState().movement),
   }))
-  const [display, setDisplay] = useState<Display>("3d")
+  const [display, setDisplay] = useState<Display>("office")
   const camera = useRef<CameraApi>(null)
   const viewport = useRef<HTMLElement>(null)
+  const card = useRef<HTMLElement>(null)
   const fullscreen = useFullscreen(viewport)
-  const webgl = useWebGLSupport()
   const reducedMotion = usePrefersReducedMotion()
   const { resolvedTheme } = useTheme()
-  const show3d = display === "3d" && webgl === true
+  const showOffice = display === "office"
 
-  /** Where someone is right now: the scene's live reading, else the reducer's. */
+  // When each status last changed (drives the short completion celebration).
+  const statusChangedAt = useRef(
+    Object.fromEntries(OFFICE_EMPLOYEE_IDS.map((id) => [id, -1e9])) as Record<
+      OfficeEmployeeId,
+      number
+    >,
+  )
+  const lastStatuses = useRef(state.statuses)
+  useEffect(() => {
+    for (const id of OFFICE_EMPLOYEE_IDS)
+      if (lastStatuses.current[id] !== state.statuses[id])
+        statusChangedAt.current[id] = performance.now()
+    lastStatuses.current = state.statuses
+  }, [state.statuses])
+
+  /** Where someone is right now: the canvas's live reading, else the reducer's. */
   const roomNow = (id: OfficeEmployeeId): RoomId | null =>
-    show3d && live.current.has(id)
+    showOffice && live.current.has(id)
       ? liveRoom(live.current, id)
       : roomOf(state.movement[id])
   const from = (id: OfficeEmployeeId) =>
-    show3d ? liveLocation(live.current, id) : undefined
+    showOffice ? liveLocation(live.current, id) : undefined
 
-  const select = (id: OfficeEmployeeId | null) =>
-    dispatch({ type: "select", id, room: id ? roomNow(id) : undefined })
+  const select = useCallback(
+    (id: OfficeEmployeeId | null) =>
+      dispatch({
+        type: "select",
+        id,
+        room: id
+          ? live.current.has(id)
+            ? liveRoom(live.current, id)
+            : undefined
+          : undefined,
+      }),
+    [live],
+  )
   const setView = (view: ViewMode) =>
     dispatch({
       type: "setView",
@@ -98,8 +125,8 @@ export function OfficeExperience() {
       selectedRoom: state.selectedId ? roomNow(state.selectedId) : undefined,
     })
 
-  // Without the 3D scene nothing animates walks, so every move is instant.
-  const instant = reducedMotion || !show3d
+  // The floor plan doesn't animate walks, so moves there are instant.
+  const instant = reducedMotion || !showOffice
   const move = (id: OfficeEmployeeId, option: DestinationOption["kind"]) => {
     if (option === "stop") {
       const at = from(id)
@@ -114,7 +141,7 @@ export function OfficeExperience() {
       dispatch({ type: "arrive", id, routeId }),
     [],
   )
-  // Optional ambient wandering: idle colleagues take short breaks on their own.
+  // Free roam: idle colleagues get up for coffee, a game, a chat or the window.
   useEffect(() => {
     if (!state.wander) return
     const timer = window.setInterval(
@@ -126,8 +153,28 @@ export function OfficeExperience() {
 
   const selectedId = state.selectedId
   const selectedStatus = selectedId ? state.statuses[selectedId] : null
+  const model = selectedId ? statusCardModel(state, selectedId) : null
 
-  const map = (notice?: string) => (
+  // Escape closes the status card (one card at a time).
+  useEffect(() => {
+    if (!selectedId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [role=dialog]")) return
+      select(null)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [selectedId, select])
+
+  const tooltipFor = (id: OfficeEmployeeId) =>
+    tooltipLine(statusCardModel(state, id))
+  const inboxCount = OFFICE_EMPLOYEE_IDS.filter(
+    (id) => state.statuses[id] === "waiting",
+  ).length
+
+  const plan = (notice?: string) => (
     <OfficeMap
       statuses={state.statuses}
       movement={state.movement}
@@ -152,41 +199,52 @@ export function OfficeExperience() {
         )}
       >
         <p id="office-view-help" className="sr-only">
-          {show3d
-            ? "Interactive 3D office on one floor: the Operations Room with all seven workstations, the Pantry, the Gaming & Rest Lounge and the Meeting Room. Drag to rotate all the way around and scroll or pinch to zoom. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
-            : "2D floor plan of the office: the Meeting Room, Pantry and Gaming & Rest Lounge behind the Operations Room, with one button per workstation."}
+          {showOffice
+            ? "Pixel-art office seen from above at an angle: seven private glass-walled offices, a meeting room, pantry, gaming and rest lounge and reception around a hallway. Drag to pan, scroll or pinch to zoom, and click someone to see what they are doing. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
+            : "Floor plan of the office with one button per employee in their own office, and who is in each room."}
         </p>
+        <ul className="sr-only" aria-label="Rooms and door plaques">
+          {OFFICE_EMPLOYEE_IDS.map((id) => (
+            <li key={id}>{getOfficeEmployee(id).plaque}</li>
+          ))}
+          <li>MEETING ROOM</li>
+          <li>PANTRY</li>
+          <li>LOUNGE</li>
+          <li>RECEPTION</li>
+        </ul>
 
-        {webgl === null ? (
-          <SceneLoading />
-        ) : show3d ? (
+        {showOffice ? (
           <SceneErrorBoundary
-            fallback={map(
-              "The 3D view couldn't start on this device, so here's the 2D floor plan.",
+            fallback={plan(
+              "The office couldn't be drawn on this device, so here's the floor plan.",
             )}
           >
-            <OfficeScene
+            <OfficeCanvas
               statuses={state.statuses}
+              movement={state.movement}
+              statusChangedAt={statusChangedAt}
               selectedId={selectedId}
-              onSelect={select}
               view={state.view}
               theme={resolvedTheme === "light" ? "light" : "dark"}
               reducedMotion={reducedMotion}
-              cameraRef={camera}
-              movement={state.movement}
+              inboxCount={inboxCount}
               live={live}
+              cameraRef={camera}
+              onSelect={select}
               onArrive={onArrive}
+              tooltipFor={tooltipFor}
+              cardRef={card}
             />
           </SceneErrorBoundary>
         ) : (
-          map(
-            webgl === false
-              ? "Your browser or device doesn't support WebGL, so the office is shown as a 2D floor plan."
-              : undefined,
-          )
+          plan()
         )}
 
-        {/* Overlays: kept to the edges so they never cover the robots */}
+        {showOffice && model ? (
+          <StatusCard model={model} ref={card} onClose={() => select(null)} />
+        ) : null}
+
+        {/* Overlays: kept to the edges so they never cover the team */}
         <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col items-start gap-2">
             <SimulatedTag className="pointer-events-auto bg-surface/90 backdrop-blur" />
@@ -202,45 +260,43 @@ export function OfficeExperience() {
             ) : null}
           </div>
           <div className="flex items-start gap-2">
-            {webgl ? (
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                spacing={0}
-                aria-label="Office display"
-                value={display}
-                onValueChange={(value) => {
-                  if (!value) return
-                  // The 2D map doesn't animate walks: finish any in progress.
-                  if (value === "2d")
-                    for (const [id, m] of Object.entries(state.movement))
-                      if (m.kind === "walking")
-                        dispatch({
-                          type: "arrive",
-                          id: id as OfficeEmployeeId,
-                          routeId: m.routeId,
-                        })
-                  setDisplay(value as Display)
-                }}
-                className="pointer-events-auto bg-surface/90 backdrop-blur"
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label="Office display"
+              value={display}
+              onValueChange={(value) => {
+                if (!value) return
+                // The floor plan doesn't animate walks: finish any in progress.
+                if (value === "plan")
+                  for (const [id, m] of Object.entries(state.movement))
+                    if (m.kind === "walking")
+                      dispatch({
+                        type: "arrive",
+                        id: id as OfficeEmployeeId,
+                        routeId: m.routeId,
+                      })
+                setDisplay(value as Display)
+              }}
+              className="pointer-events-auto bg-surface/90 backdrop-blur"
+            >
+              <ToggleGroupItem
+                value="office"
+                className="data-[state=on]:text-primary"
               >
-                <ToggleGroupItem
-                  value="3d"
-                  className="data-[state=on]:text-primary"
-                >
-                  <Box aria-hidden="true" />
-                  3D
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="2d"
-                  className="data-[state=on]:text-primary"
-                >
-                  <MapIcon aria-hidden="true" />
-                  2D map
-                </ToggleGroupItem>
-              </ToggleGroup>
-            ) : null}
+                <Building2 aria-hidden="true" />
+                Office
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="plan"
+                className="data-[state=on]:text-primary"
+              >
+                <MapIcon aria-hidden="true" />
+                Floor plan
+              </ToggleGroupItem>
+            </ToggleGroup>
             {fullscreen.supported ? (
               <Button
                 variant="outline"
@@ -267,7 +323,7 @@ export function OfficeExperience() {
         {fullscreen.error ? (
           <div
             role="status"
-            className="absolute inset-x-3 top-14 mx-auto flex max-w-md items-start gap-2 rounded-lg bg-surface/95 p-3 text-sm shadow-raised ring-1 ring-border backdrop-blur"
+            className="absolute inset-x-3 top-14 z-30 mx-auto flex max-w-md items-start gap-2 rounded-lg bg-surface/95 p-3 text-sm shadow-raised ring-1 ring-border backdrop-blur"
           >
             <p className="flex-1">{fullscreen.error}</p>
             <Button
@@ -281,7 +337,7 @@ export function OfficeExperience() {
           </div>
         ) : null}
 
-        {show3d ? (
+        {showOffice ? (
           <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-end justify-between gap-2">
             <CameraControls camera={camera} className="pointer-events-auto" />
             <RoomSwitcher
@@ -310,9 +366,10 @@ export function OfficeExperience() {
           />
           <label className="flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">
             <span>
-              <span className="block font-medium">Ambient breaks</span>
+              <span className="block font-medium">Free roam</span>
               <span className="block text-xs text-muted-foreground">
-                Idle colleagues wander to the pantry or lounge on their own.
+                Idle colleagues get up for coffee, a game, a chat or the window,
+                then head back. Working colleagues stay at their desk.
               </span>
             </span>
             <input
@@ -329,6 +386,7 @@ export function OfficeExperience() {
         <EmployeeDetails
           selectedId={selectedId}
           status={selectedStatus}
+          model={model}
           movement={selectedId ? state.movement[selectedId] : null}
           moveOptions={
             selectedId && selectedStatus
@@ -358,7 +416,7 @@ export function OfficeExperience() {
   )
 }
 
-function SceneLoading() {
+function OfficeLoading() {
   return (
     <div className="grid h-full place-items-center text-sm text-muted-foreground">
       <span className="inline-flex items-center gap-2">

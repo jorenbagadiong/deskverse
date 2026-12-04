@@ -10,7 +10,6 @@ import {
 } from "@/lib/office-movement"
 import { positionAt, segmentEdge } from "@/lib/office-navigation"
 import {
-  BREAK_TICKS,
   createInitialOfficeState,
   officeReducer,
   type OfficeAction,
@@ -334,27 +333,14 @@ describe("selection follows the real location", () => {
   })
 })
 
-describe("ambient wandering (optional, off by default)", () => {
-  it("does nothing unless enabled", () => {
+describe("free roam switch", () => {
+  it("does nothing while switched off", () => {
     const state = createInitialOfficeState()
+    expect(state.wander).toBe(false)
     expect(officeReducer(state, { type: "ambientTick" })).toBe(state)
   })
 
-  it("sends one idle employee on a break per tick and brings them back later", () => {
-    let state = run([{ type: "setWander", on: true }])
-    state = officeReducer(state, { type: "ambientTick", instant: true })
-    const away = Object.entries(state.movement).filter(
-      ([, m]) => m.kind === "at" && !m.node.startsWith("desk:"),
-    )
-    expect(away).toHaveLength(1)
-    const [id] = away[0]
-    // Working employees are never picked.
-    expect(["scout", "relay"]).not.toContain(id)
-    for (let i = 0; i < BREAK_TICKS + 2; i++)
-      state = officeReducer(state, { type: "ambientTick", instant: true })
-    expect(state.movement[id as keyof typeof state.movement]).toMatchObject({
-      kind: "at",
-      node: `desk:${id}`,
-    })
+  it("can start switched on", () => {
+    expect(createInitialOfficeState({ wander: true }).wander).toBe(true)
   })
 })

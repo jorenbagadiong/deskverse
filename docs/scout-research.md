@@ -406,7 +406,7 @@ Everything from a source is rendered as escaped text (retrieved HTML is
 never injected). External links open in a new tab with
 `rel="noopener noreferrer nofollow"`, `referrerPolicy="no-referrer"`, and
 only for http(s) addresses. Desktop, 375 px and 360 px layouts are tested.
-Scout isn't shown working in the 3D office yet (DV-008B).
+Scout isn't shown working in the office yet: the office's Live mode (DV-002C Phase 2, then DV-008B) will show it.
 
 ## 13. Commands
 

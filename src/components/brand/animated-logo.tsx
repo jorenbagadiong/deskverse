@@ -10,7 +10,7 @@ import { brand } from "@/config/brand"
 import { ease, motionQueries, takeOverReveal } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 
-/** Brand logo entrance: the portal assembles, then the robot visor lights up. */
+/** Brand logo entrance: the portal assembles, then the visor lights up. */
 export function AnimatedLogo({
   className,
   replayable = false,

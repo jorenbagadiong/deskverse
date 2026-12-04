@@ -1,15 +1,15 @@
 "use client"
 
-import { RotateCcw, RotateCw, Undo2, ZoomIn, ZoomOut } from "lucide-react"
+import { Undo2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-import type { CameraApi } from "./scene/camera-rig"
+import type { CameraApi } from "./canvas/office-canvas"
 
 /**
- * Button alternative to drag/scroll camera gestures. Rotation is hidden on
- * small screens to keep mobile controls simple (touch can still rotate).
+ * Button alternative to the drag, wheel and pinch camera gestures: whole-step
+ * zoom and an exact reset. There is no rotation: flat sprites have one angle.
  */
 export function CameraControls({
   camera,
@@ -27,28 +27,6 @@ export function CameraControls({
         className,
       )}
     >
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Rotate left"
-        className="hidden sm:inline-flex"
-        onClick={() => camera.current?.rotate(-1)}
-      >
-        <RotateCcw aria-hidden="true" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Rotate right"
-        className="hidden sm:inline-flex"
-        onClick={() => camera.current?.rotate(1)}
-      >
-        <RotateCw aria-hidden="true" />
-      </Button>
-      <span
-        aria-hidden="true"
-        className="mx-0.5 hidden h-5 w-px bg-border sm:block"
-      />
       <Button
         variant="ghost"
         size="icon-sm"

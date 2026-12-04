@@ -3,8 +3,8 @@
 import { Component } from "react"
 
 /**
- * Catches failures while creating or rendering the WebGL scene (e.g. a GPU
- * blocklist or lost context) and shows the 2D fallback instead of a broken page.
+ * Catches failures while drawing the office canvas (e.g. a 2D context that
+ * can't be created) and shows the floor plan instead of a broken page.
  */
 export class SceneErrorBoundary extends Component<
   { fallback: React.ReactNode; children: React.ReactNode },
@@ -18,7 +18,7 @@ export class SceneErrorBoundary extends Component<
 
   componentDidCatch(error: unknown) {
     console.warn(
-      "3D office failed to render; showing the 2D map instead.",
+      "The office canvas failed to draw; showing the floor plan instead.",
       error,
     )
   }

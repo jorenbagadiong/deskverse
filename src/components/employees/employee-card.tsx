@@ -1,15 +1,18 @@
-import { Bot } from "lucide-react"
-
+import { PixelPortrait } from "@/components/office/pixel-portrait"
 import { StatusBadge } from "@/components/employees/status-badge"
 import type { Employee } from "@/config/employees"
+import { OFFICE_EMPLOYEE_IDS, type OfficeEmployeeId } from "@/config/office"
 import { cn } from "@/lib/utils"
 
-/** 2D placeholder avatar until the low-poly 3D characters land in DV-002. */
+const isOfficeEmployee = (id: string): id is OfficeEmployeeId =>
+  (OFFICE_EMPLOYEE_IDS as string[]).includes(id)
+
+/** The employee's pixel portrait on their identity color. */
 export function EmployeeAvatar({
   employee,
   className,
 }: {
-  employee: Pick<Employee, "colorToken" | "name">
+  employee: Pick<Employee, "colorToken" | "name"> & { id?: string }
   className?: string
 }) {
   return (
@@ -23,7 +26,9 @@ export function EmployeeAvatar({
         className,
       )}
     >
-      <Bot className="size-5" />
+      {employee.id && isOfficeEmployee(employee.id) ? (
+        <PixelPortrait id={employee.id} className="size-[78%]" />
+      ) : null}
     </span>
   )
 }

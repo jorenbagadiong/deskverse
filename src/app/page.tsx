@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowRight, Boxes, Palette, Workflow } from "lucide-react"
+import { ArrowRight, Building2, Palette, Workflow } from "lucide-react"
 
 import { AnimatedLogo } from "@/components/brand/animated-logo"
 import { EmployeeAvatar } from "@/components/employees/employee-card"
@@ -20,9 +20,9 @@ const milestones = [
   },
   {
     id: "DV-002",
-    title: "3D virtual office",
-    body: "All seven AI employees at work across two floors of an interactive isometric HQ.",
-    Icon: Boxes,
+    title: "Virtual office",
+    body: "All seven AI employees at work in a pixel-art office, each with a private room, plus a pantry, lounge and meeting room.",
+    Icon: Building2,
     current: true,
   },
   {

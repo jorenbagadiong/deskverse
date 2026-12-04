@@ -2,7 +2,7 @@ import { brand } from "@/config/brand"
 import { cn } from "@/lib/utils"
 
 /**
- * Provisional Deskverse mark: a robot visor peeking through an office portal
+ * Provisional Deskverse mark: a visor peeking through an office portal
  * that sits on a desk. Colors come from semantic tokens, so it adapts to both
  * themes. Shapes are deliberately chunky to stay legible at 16px.
  */
