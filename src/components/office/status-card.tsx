@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button"
 import type { StatusCardModel } from "@/lib/office-status-card"
 import { cn } from "@/lib/utils"
 
+import { ModeTag } from "./mode-tag"
 import { PixelPortrait } from "./pixel-portrait"
-import { SimulatedTag } from "./simulated-tag"
 
 /**
  * The status card (DV-002C): pinned beside the selected employee and
@@ -20,10 +20,13 @@ import { SimulatedTag } from "./simulated-tag"
  */
 export function StatusCard({
   model,
+  updatedAt = null,
   ref,
   onClose,
 }: {
   model: StatusCardModel
+  /** Live mode: the last update's time, shown on the Live tag. */
+  updatedAt?: string | null
   ref: React.Ref<HTMLElement>
   onClose: () => void
 }) {
@@ -77,7 +80,7 @@ export function StatusCard({
           <h3 className="text-xs font-medium text-muted-foreground">
             Right now
           </h3>
-          {model.mode === "demo" ? <SimulatedTag /> : null}
+          <ModeTag mode={model.mode} updatedAt={updatedAt} />
         </div>
         <p data-card-right-now="" className="text-sm">
           {model.rightNow}
@@ -86,14 +89,18 @@ export function StatusCard({
           {model.location}
         </p>
         {model.ticket ? (
-          <Link href={model.ticket.href} className="text-sm underline">
+          <Link
+            href={model.ticket.href}
+            data-card-ticket=""
+            className="block truncate text-sm underline"
+          >
             {model.ticket.reference} · {model.ticket.title}
           </Link>
-        ) : (
+        ) : model.mode === "demo" ? (
           <p className="text-xs text-muted-foreground">
             Demo data: no real ticket.
           </p>
-        )}
+        ) : null}
       </div>
 
       {model.progress ? (

@@ -40,6 +40,10 @@ export const K = {
   shadow: 28,
   white: 29,
   sweat: 30,
+  /** Handoff folder (carry animation) and coffee mug (drink animation). */
+  folder: 31,
+  folderShade: 32,
+  coffee: 33,
 } as const
 
 export type ColorKey = keyof typeof K
@@ -70,6 +74,9 @@ const BASE: Colors = {
   glasses: "#5b5170",
   white: "#ffffff",
   sweat: "#8fd3ff",
+  folder: "#f2c25b",
+  folderShade: "#c9973a",
+  coffee: "#6b3f2a",
 }
 
 /** Per-employee colors. Shirts use the bright identity colors. */

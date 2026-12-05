@@ -72,6 +72,8 @@ export type RendererState = {
   reducedMotion: boolean
   /** Pending approvals shown on the reception inbox badge. */
   inboxCount: number
+  /** Live mode: who needs the owner (worried face, "!" bubble). */
+  attention: Partial<Record<OfficeEmployeeId, boolean>>
 }
 
 export type PersonOnScreen = {
@@ -437,6 +439,10 @@ export class OfficeRenderer {
         sinceStatus: (now - (state.statusChangedAt[e.id] ?? -1e9)) / 1000,
         phase: PHASE[e.id],
         reducedMotion: state.reducedMotion,
+        // Handoff walks (Live) carry the folder on the way out.
+        carrying:
+          movement.kind === "walking" && movement.destination === "handoff",
+        attention: state.attention[e.id] ?? false,
       })
       looping ||= view.looping || view.bubble === "working"
       const [ax, ay] = project(p.x, 0, p.z)

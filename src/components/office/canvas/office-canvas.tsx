@@ -31,6 +31,8 @@ export type OfficeCanvasProps = {
   theme: Theme
   reducedMotion: boolean
   inboxCount: number
+  /** Live mode: who needs the owner (worried face, "!" bubble). */
+  attention: Partial<Record<OfficeEmployeeId, boolean>>
   live: React.RefObject<LiveStore>
   cameraRef: React.Ref<CameraApi>
   onSelect: (id: OfficeEmployeeId | null) => void
@@ -61,6 +63,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     theme,
     reducedMotion,
     inboxCount,
+    attention,
     live,
     cameraRef,
     onSelect,
@@ -165,6 +168,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
       view,
       reducedMotion,
       inboxCount,
+      attention,
     })
   }, [
     statuses,
@@ -175,6 +179,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     view,
     reducedMotion,
     inboxCount,
+    attention,
   ])
 
   useImperativeHandle(

@@ -8,15 +8,28 @@ import { StatusBadge } from "@/components/employees/status-badge"
 import { getOfficeEmployee } from "@/config/office"
 import { duration, ease, motionQueries } from "@/lib/motion"
 import { ACTIVITY_LABEL } from "@/lib/office-movement"
-import { MAX_ACTIVITY, type ActivityEntry } from "@/lib/office-simulation"
+import {
+  MAX_ACTIVITY,
+  type ActivityEntry,
+  type OfficeMode,
+} from "@/lib/office-simulation"
 
-import { SimulatedTag } from "./simulated-tag"
+import { ModeTag } from "./mode-tag"
 
 /**
- * UI notifications for simulated status changes and movement. Not a live region: the detail
- * panel already announces changes, so screen readers don't hear them twice.
+ * UI notifications for status changes (simulated in Demo, real in Live) and
+ * movement. Not a live region: the detail panel already announces changes,
+ * so screen readers don't hear them twice.
  */
-export function ActivityFeed({ entries }: { entries: ActivityEntry[] }) {
+export function ActivityFeed({
+  entries,
+  mode = "demo",
+  updatedAt = null,
+}: {
+  entries: ActivityEntry[]
+  mode?: OfficeMode
+  updatedAt?: string | null
+}) {
   const root = useRef<HTMLElement>(null)
   const scope = useRef<Scope | null>(null)
   const lastAnimated = useRef(0)
@@ -57,14 +70,15 @@ export function ActivityFeed({ entries }: { entries: ActivityEntry[] }) {
         <h2 id="activity-title" className="font-semibold">
           Activity
         </h2>
-        <SimulatedTag />
+        <ModeTag mode={mode} updatedAt={updatedAt} />
       </div>
       {/* Reserved height for MAX_ACTIVITY items: new entries never shift the page. */}
       <div style={{ minHeight: `${MAX_ACTIVITY * 3.6}rem` }}>
         {entries.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No activity yet. Pick an employee and try a simulated action or send
-            them on a break.
+            {mode === "live"
+              ? "No activity yet. Real status changes and handoffs appear here as they happen."
+              : "No activity yet. Pick an employee and try a simulated action or send them on a break."}
           </p>
         ) : (
           <ol className="flex flex-col gap-2">

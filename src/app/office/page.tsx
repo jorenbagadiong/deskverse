@@ -5,7 +5,7 @@ import { brand } from "@/config/brand"
 
 export const metadata: Metadata = {
   title: "Office",
-  description: `A pixel-art office where the ${brand.name} AI team works (simulated).`,
+  description: `A pixel-art office where the ${brand.name} AI team works: live from your tickets, or a simulated demo.`,
 }
 
 export default function OfficePage() {
@@ -19,8 +19,9 @@ export default function OfficePage() {
         <p className="max-w-2xl text-muted-foreground">
           Meet the seven-person team in {brand.name} HQ: everyone has a private
           glass-walled office, and the pantry, lounge and meeting room are down
-          the hall. Click anyone to see what they&apos;re doing. In this demo
-          the statuses are simulated: nothing here runs a real AI agent.
+          the hall. Click anyone to see what they&apos;re doing. Live mode shows
+          what your tickets are really doing (read-only: the office never
+          changes anything); Demo mode simulates a day at the office.
         </p>
       </header>
       {/* The simulation uses the full page width; cards sit below it. */}

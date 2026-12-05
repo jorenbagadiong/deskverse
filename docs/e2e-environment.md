@@ -10,6 +10,12 @@ _Recorded at the DV-003A checkpoint and re-confirmed at DV-003B, DV-003C, DV-003
 > `no-webgl` profile (`--disable-3d-apis --disable-webgl --disable-gpu`). They
 > have not been re-run in GPU-less WSL yet; the history below is kept as a
 > record.
+>
+> **Update, DV-002C Phase 2 (2026-12-05):** re-run in GPU-less WSL with
+> `E2E_CHANNEL=chromium`: the ordinary suite passed 109 / 109 on `main`
+> (`11ee0e9`) before Phase 2 and 114 / 114 after it; the database suite passed
+> 72 / 72 before and 81 / 81 after. Plain `yarn test:e2e` still needs
+> `E2E_CHANNEL=chromium` here, because no desktop Chrome is installed in WSL.
 
 ## Summary
 

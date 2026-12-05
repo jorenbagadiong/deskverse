@@ -50,7 +50,7 @@ const channel =
  *   (scripts/e2e/database-server.ts). Never reused, never E2E_BASE_URL.
  */
 const TICKET_SPECS =
-  /tickets(-mobile|-keyboard|-workflow|-research|-quill|-pixel|-vera|-approvals|-campaign|-schedule|-tempo-relay)?\.spec\.ts$/
+  /tickets(-mobile|-keyboard|-workflow|-research|-quill|-pixel|-vera|-approvals|-campaign|-schedule|-tempo-relay|-office)?\.spec\.ts$/
 /** Never matches: a project with nothing to run in this suite. */
 const NOTHING = /^$/
 const only = (ordinary: RegExp, database: RegExp) =>
@@ -107,7 +107,7 @@ export default defineConfig({
         /^(?!.*(fallback|mobile)\.spec).*\.spec\.ts$/,
         process.env.E2E_CAMPAIGN === "1"
           ? /tickets-campaign\.spec\.ts$/
-          : /tickets(-keyboard|-workflow|-research|-quill|-pixel|-vera|-approvals|-schedule|-tempo-relay)?\.spec\.ts$/,
+          : /tickets(-keyboard|-workflow|-research|-quill|-pixel|-vera|-approvals|-schedule|-tempo-relay|-office)?\.spec\.ts$/,
       ),
     },
     {
