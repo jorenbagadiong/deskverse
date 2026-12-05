@@ -20,7 +20,12 @@ import {
   unproject,
   WORLD,
 } from "@/lib/office-art/iso"
-import { buildFloor, buildItems, plaqueText } from "@/lib/office-art/scene"
+import {
+  buildFloor,
+  buildItems,
+  buildPlaques,
+  plaqueText,
+} from "@/lib/office-art/scene"
 import { getNode } from "@/lib/office-navigation"
 
 const VIEWS: ViewMode[] = ["office", ...(Object.keys(ROOMS) as ViewMode[])]
@@ -125,12 +130,13 @@ describe("office art", () => {
     }
   })
 
-  it("labels every door with a plaque", () => {
+  it("labels every walled room with a plaque (drawn per frame, not in the static layer)", () => {
     expect(plaqueText("scout")).toBe("SCOUT · RESEARCH")
     expect(plaqueText("lounge")).toBe("LOUNGE")
-    const ids = buildItems().map((i) => i.id)
+    const ids = buildPlaques().map((i) => i.id)
     for (const room of Object.keys(ROOMS))
       if (room !== "operations") expect(ids).toContain(`plaque:${room}`)
+    expect(buildItems().some((i) => i.id.startsWith("plaque:"))).toBe(false)
   })
 })
 

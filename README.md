@@ -274,7 +274,7 @@ there is no player character. Click anyone to see what they're doing.
   purpose: coffee, the lounge, a game, a chat in a colleague's office, the
   window or the water cooler, then head back.
 - **Camera:** Entire office, Operations, Pantry, Lounge, Meeting Room,
-  Reception and each private office; drag to pan, scroll or pinch to zoom in
+  Reception and each private office; drag to pan, pinch or Ctrl/Cmd + scroll to zoom in
   whole steps (pixels stay sharp), and an exact Reset view. No rotation: flat
   sprites have one viewing angle.
 - **Full-width viewport and fullscreen**, with the team, details and activity

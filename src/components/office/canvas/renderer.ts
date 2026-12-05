@@ -47,7 +47,19 @@ import {
   type Rect,
 } from "@/lib/office-art/iso"
 import { worldPalette, type Theme } from "@/lib/office-art/palette"
-import { buildFloor, buildItems, type ArtItem } from "@/lib/office-art/scene"
+import {
+  buildFloor,
+  buildItems,
+  buildPlaques,
+  type ArtItem,
+} from "@/lib/office-art/scene"
+import {
+  estimateNameplate,
+  hiddenPlaques,
+  layoutNameplates,
+  nameplateRect,
+  type Rect as LabelRect,
+} from "@/lib/office-labels"
 import type { LiveStore } from "@/lib/office-live"
 import { characterLook, stepMovement, type Progress } from "@/lib/office-motion"
 import { activityOf, type Movement } from "@/lib/office-movement"
@@ -89,6 +101,8 @@ export type FrameInfo = {
   height: number
   zoom: number
   people: Record<OfficeEmployeeId, PersonOnScreen>
+  /** Where each visible nameplate goes (CSS px, top-left), nudged apart. */
+  labels: Partial<Record<OfficeEmployeeId, LabelRect>>
 }
 
 export type RendererCallbacks = {
@@ -102,6 +116,10 @@ export type RendererStats = {
   drawMs: number[]
   /** Interval between recent frames (ms). */
   frameMs: number[]
+  /** Current whole-number zoom (for tests). */
+  zoom: number
+  /** Plaques drawn in the last frame, in CSS px (for tests). */
+  plaques: { id: string; rect: LabelRect }[]
 }
 
 const STATS_WINDOW = 240
@@ -131,7 +149,13 @@ const PHASE: Record<string, number> = Object.fromEntries(
 )
 
 export class OfficeRenderer {
-  readonly stats: RendererStats = { frames: 0, drawMs: [], frameMs: [] }
+  readonly stats: RendererStats = {
+    frames: 0,
+    drawMs: [],
+    frameMs: [],
+    zoom: 1,
+    plaques: [],
+  }
 
   private readonly ctx: CanvasRenderingContext2D
   private width = 1
@@ -140,6 +164,11 @@ export class OfficeRenderer {
   private theme: Theme = "light"
   private staticLayer: HTMLCanvasElement | null = null
   private items: CachedItem[] = []
+  private plaques: CachedItem[] = []
+  /** Measured nameplate sizes (CSS px); estimated until measured. */
+  private labelSizes: Partial<
+    Record<OfficeEmployeeId, { w: number; h: number }>
+  > = {}
   private readonly spriteCache = new Map<string, HTMLCanvasElement>()
   private readonly dynamicCache = new Map<string, CachedItem>()
   private readonly smallCache = new Map<string, HTMLCanvasElement>()
@@ -182,7 +211,16 @@ export class OfficeRenderer {
     this.dynamicCache.clear()
     this.smallCache.clear()
     this.items = []
+    this.plaques = []
     this.staticLayer = null
+  }
+
+  /** The DOM nameplates' real sizes, for the label layout. */
+  setLabelSizes(
+    sizes: Partial<Record<OfficeEmployeeId, { w: number; h: number }>>,
+  ) {
+    this.labelSizes = sizes
+    this.invalidate()
   }
 
   // ── Setup ───────────────────────────────────────────────────────────────
@@ -202,6 +240,11 @@ export class OfficeRenderer {
     }))
     for (const item of this.items)
       ctx.drawImage(item.canvas, item.rect.x, item.rect.y)
+    // Plaques are drawn per frame, so one can step aside for a nameplate.
+    this.plaques = buildPlaques().map((item) => ({
+      ...item,
+      canvas: toCanvas(item.grid, palette),
+    }))
     this.staticLayer = layer
     this.dynamicCache.clear()
     this.smallCache.clear()
@@ -535,6 +578,42 @@ export class OfficeRenderer {
       }
     }
 
+    // Nameplates: nudged apart where they'd overlap; plaques under one hide.
+    const labels = layoutNameplates(
+      officeEmployees
+        .filter((e) => people[e.id]?.visible)
+        .map((e) => ({
+          id: e.id,
+          rect: nameplateRect(
+            people[e.id].x,
+            people[e.id].y,
+            this.labelSizes[e.id] ?? estimateNameplate(e.name),
+          ),
+        })),
+    )
+    const z = this.camera.zoom
+    const plaqueRects = this.plaques.map((p) => {
+      const [x, y] = worldToScreen(
+        this.camera,
+        this.width,
+        this.height,
+        p.rect.x,
+        p.rect.y,
+      )
+      return { id: p.id, rect: { x, y, w: p.rect.w * z, h: p.rect.h * z } }
+    })
+    const hidden = hiddenPlaques(plaqueRects, Object.values(labels))
+    this.stats.plaques = plaqueRects.filter((p) => !hidden.has(p.id))
+    this.stats.zoom = z
+    for (const plaque of this.plaques)
+      if (!hidden.has(plaque.id))
+        dyn.push({
+          depth: plaque.depth,
+          id: plaque.id,
+          draw: () =>
+            ctx.drawImage(plaque.canvas, plaque.rect.x, plaque.rect.y),
+        })
+
     // Reception inbox badge.
     const badge = this.small(`badge:${state.inboxCount}`, () =>
       badgeGrid(state.inboxCount),
@@ -559,6 +638,7 @@ export class OfficeRenderer {
       height: this.height,
       zoom: this.camera.zoom,
       people,
+      labels,
     })
     return looping
   }

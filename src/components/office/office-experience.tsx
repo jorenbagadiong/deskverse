@@ -362,7 +362,7 @@ export function OfficeExperience() {
       >
         <p id="office-view-help" className="sr-only">
           {showOffice
-            ? "Pixel-art office seen from above at an angle: seven private glass-walled offices, a meeting room, pantry, gaming and rest lounge and reception around a hallway. Drag to pan, scroll or pinch to zoom, and click someone to see what they are doing. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
+            ? "Pixel-art office seen from above at an angle: seven private glass-walled offices, a meeting room, pantry, gaming and rest lounge and reception around a hallway. Drag to pan, pinch or Ctrl/Cmd + scroll to zoom (a plain scroll moves the page), and click someone to see what they are doing. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
             : "Floor plan of the office with one button per employee in their own office, and who is in each room."}
         </p>
         <ul className="sr-only" aria-label="Rooms and door plaques">
@@ -429,21 +429,7 @@ export function OfficeExperience() {
               </p>
             ) : null}
             {workerOffline ? (
-              <p
-                role="status"
-                data-worker-offline=""
-                className="pointer-events-auto flex max-w-xs items-start gap-1.5 rounded-lg bg-surface/95 px-2.5 py-1.5 text-xs ring-1 ring-status-waiting/50 backdrop-blur"
-              >
-                <ServerOff
-                  aria-hidden="true"
-                  className="mt-px size-3.5 shrink-0 text-status-waiting"
-                />
-                <span>
-                  <span className="font-semibold">Worker offline.</span> Scout,
-                  Quill, Pixel and Vera wait in their offices. Start one with
-                  yarn worker:start.
-                </span>
-              </p>
+              <WorkerOfflineBanner className="pointer-events-auto" />
             ) : null}
             {fullscreen.active && selectedId ? (
               <p className="pointer-events-auto max-w-full truncate rounded-lg bg-surface/90 px-2.5 py-1 text-xs ring-1 ring-border backdrop-blur">
@@ -659,6 +645,53 @@ export function OfficeExperience() {
 }
 
 const noSubscription = () => () => {}
+
+/**
+ * "Worker offline": the full explanation from 640 px up; below that a
+ * one-line pill that expands on tap, so it never covers the office.
+ */
+function WorkerOfflineBanner({ className }: { className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div
+      role="status"
+      data-worker-offline=""
+      data-expanded={open ? "" : undefined}
+      className={cn("flex max-w-xs flex-col items-start gap-1", className)}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="worker-offline-details"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/95 px-2.5 text-xs font-semibold ring-1 ring-status-waiting/50 backdrop-blur sm:hidden"
+      >
+        <ServerOff
+          aria-hidden="true"
+          className="size-3.5 text-status-waiting"
+        />
+        Worker offline
+      </button>
+      <p
+        id="worker-offline-details"
+        className={cn(
+          "items-start gap-1.5 rounded-lg bg-surface/95 px-2.5 py-1.5 text-xs ring-1 ring-status-waiting/50 backdrop-blur sm:flex",
+          open ? "flex" : "hidden",
+        )}
+      >
+        <ServerOff
+          aria-hidden="true"
+          className="mt-px size-3.5 shrink-0 text-status-waiting max-sm:hidden"
+        />
+        <span>
+          <span className="font-semibold max-sm:sr-only">Worker offline.</span>{" "}
+          Scout, Quill, Pixel and Vera wait in their offices. Start one with
+          yarn worker:start.
+        </span>
+      </p>
+    </div>
+  )
+}
 
 function OfficeLoading() {
   return (

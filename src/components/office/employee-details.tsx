@@ -33,7 +33,7 @@ import {
   type Movement,
 } from "@/lib/office-movement"
 import { simulatedActions, type OfficeMode } from "@/lib/office-simulation"
-import type { StatusCardModel } from "@/lib/office-status-card"
+import { roleLine, type StatusCardModel } from "@/lib/office-status-card"
 
 import { ModeTag } from "./mode-tag"
 
@@ -170,11 +170,8 @@ export function EmployeeDetails({
               <h2 id="employee-details-title" className="text-title">
                 {employee.name}
               </h2>
-              <p className="text-sm text-muted-foreground">
-                {employee.agentTitle}
-                {employee.role !== employee.agentTitle
-                  ? ` · ${employee.role}`
-                  : null}
+              <p data-panel-role="" className="text-sm text-muted-foreground">
+                {roleLine(employee)}
               </p>
             </div>
             <Button

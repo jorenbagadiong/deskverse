@@ -117,6 +117,16 @@ export function statusCardModel(
   }
 }
 
+/**
+ * "Agent title · role", or just one of them when they're the same (Pixel is
+ * a "Video Creator" either way). Shared by the status card and detail panel.
+ */
+export function roleLine(model: { agentTitle: string; role: string }) {
+  return model.agentTitle === model.role
+    ? model.role
+    : `${model.agentTitle} · ${model.role}`
+}
+
 /** The hover tooltip: name and one short status line. */
 export function tooltipLine(model: StatusCardModel) {
   const where =

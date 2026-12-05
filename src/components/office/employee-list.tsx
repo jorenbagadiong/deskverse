@@ -63,7 +63,7 @@ export function EmployeeList({
         id="team-heading"
         className="px-1 text-eyebrow text-muted-foreground uppercase"
       >
-        Team · Operations Room
+        Team
       </h2>
       <ToggleGroup
         type="single"

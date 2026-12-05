@@ -58,8 +58,14 @@ broadcast console), Ledger (chart wall, filing cabinet, beanbag).
 - **Floors:** warm beige hallway tiles; each private office tinted from its
   owner's identity color; carpet in the meeting room; light tiles in the
   pantry; wood in the lounge.
-- **Name plaques** ("SCOUT · RESEARCH") hang above each door, drawn in the
-  canvas with a 3×5 pixel font, and are also listed in the DOM.
+- **Name plaques** ("SCOUT · RESEARCH") hang on the back wall of each room
+  (the north or west wall, the far side in this view), drawn in the canvas
+  with a 3×5 pixel font, and are also listed in the DOM. Each sits at the
+  point nearest its wall's middle where no nameplate of anyone at a desk,
+  seat or spot can reach it (Tempo's lies on the floor just inside its back
+  wall, the only clear place); a plaque a walker's nameplate passes over is
+  hidden for that frame. Overlapping nameplates are nudged apart vertically,
+  and the selected or hovered one is drawn on top (`src/lib/office-labels.ts`).
 
 Rooms, bounds and doors live in `src/config/office.ts` (`ROOMS`,
 `privateRoomBounds`, `roomAt`). The **furniture layout** lives in one list,
@@ -100,6 +106,7 @@ src/lib/
   office-art/                           iso.ts, camera.ts, palette.ts, painter.ts, font.ts,
                                         scene.ts (floor, furniture, walls, plaques),
                                         dynamic.ts (monitors, bubbles, ring, badge)
+  office-labels.ts                      Nameplate layout and plaque hiding – tested
 ```
 
 Data flows one way: `OfficeExperience` owns all state; the canvas and panels
@@ -212,7 +219,8 @@ React owns state and panels; the canvas only draws.
   height (`office-art/iso.ts`).
 - **Static layer:** the floor and every piece of furniture, wall and plaque
   are drawn **once** at 1× into an offscreen layer, rebuilt only when the
-  theme changes. Zoom only rescales it.
+  theme changes. Zoom only rescales it. Plaques are cached the same way but
+  drawn per frame in depth order, so one can hide under a passing nameplate.
 - **Each frame:** the static layer, then characters, desk monitors, the
   selection ring and the inbox badge, **sorted by depth** (x + z). Furniture
   in front of a character is repainted only inside that character's silhouette
@@ -238,7 +246,8 @@ React owns state and panels; the canvas only draws.
 
 - **Entire office** fits the floor at the largest whole zoom that fits (at
   least 1×; on narrow screens you pan). Room views frame one room.
-- **Drag** to pan, **wheel or pinch** to zoom one whole step at a time,
+- **Drag** to pan, **pinch or Ctrl/Cmd + wheel** to zoom one whole step at a
+  time (a plain wheel scrolls the page, so the office never traps scrolling),
   keeping the point under the pointer still. Zoom in, Zoom out and Reset view
   buttons do the same; Reset is exact.
 - **Selection** centers the employee one zoom step closer and **follows them
@@ -421,7 +430,8 @@ Response:
   (a campaign-capable worker seen within 15 s), so the office and the campaign
   launch button never disagree. Then Scout, Quill, Pixel and Vera are idle at
   their desks ("Worker offline: …") and a banner says so, with the
-  `yarn worker:start` hint.
+  `yarn worker:start` hint. Below 640 px the banner is a one-line "Worker
+  offline" pill that expands on tap, so it doesn't cover the office.
 - **Inbox capacity:** two spots (`INBOX_SPOTS`). In pipeline order the first
   two who need the owner get them; anyone else waits at their own office door.
 

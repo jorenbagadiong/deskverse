@@ -5,7 +5,7 @@ import { AlertCircle, ArrowUpRight, X } from "lucide-react"
 
 import { StatusBadge } from "@/components/employees/status-badge"
 import { Button } from "@/components/ui/button"
-import type { StatusCardModel } from "@/lib/office-status-card"
+import { roleLine, type StatusCardModel } from "@/lib/office-status-card"
 import { cn } from "@/lib/utils"
 
 import { ModeTag } from "./mode-tag"
@@ -53,8 +53,11 @@ export function StatusCard({
           <h2 id={titleId} className="leading-tight font-semibold">
             {model.name}
           </h2>
-          <p className="truncate text-xs text-muted-foreground">
-            {model.agentTitle} · {model.role}
+          <p
+            data-card-role=""
+            className="truncate text-xs text-muted-foreground"
+          >
+            {roleLine(model)}
           </p>
           <StatusBadge status={model.status} className="mt-1" />
         </div>
