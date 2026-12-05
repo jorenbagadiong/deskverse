@@ -82,13 +82,21 @@ export function monitorItem(
 }
 
 export type BubbleKind =
-  "working" | "waiting" | "completed" | "failed" | "sleep"
+  | "working"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "sleep"
+  /** Live: the owner is needed ("!" on amber). */
+  | "attention"
 
 export function bubbleFor(
   status: EmployeeStatus,
   sleeping: boolean,
+  attention = false,
 ): BubbleKind | null {
   if (sleeping) return "sleep"
+  if (attention && status !== "failed") return "attention"
   if (status === "idle") return null
   return status
 }
@@ -99,6 +107,7 @@ const BUBBLE_FILL: Record<BubbleKind, ColorName> = {
   completed: "green",
   failed: "red",
   sleep: "plaque",
+  attention: "amber",
 }
 
 /** A small speech bubble with a glyph (never color alone). 13×13. */
@@ -162,6 +171,7 @@ export function bubbleGrid(kind: BubbleKind, frame: number): Grid {
         set(g, x, y, ink)
       break
     case "failed":
+    case "attention":
       for (let y = 3; y <= 6; y++) {
         set(g, 6, y, ink)
         set(g, 5, y, ink)

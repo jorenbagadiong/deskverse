@@ -3,8 +3,8 @@
  * tooltip and the detail panel show about one employee, computed in one
  * place so they can never disagree. Pure; tested in
  * tests/status-card.test.ts. Demo mode reads the simulated task copy from
- * src/config/office.ts; Live mode (Phase 2) will fill the same shape from
- * the database.
+ * src/config/office.ts; Live mode (Phase 2) fills the same shape from the
+ * database (GET /api/office/state, mapped in office-live-state.ts).
  */
 import { statusMeta, type EmployeeStatus } from "@/config/employee-status"
 import { getOfficeEmployee, type OfficeEmployeeId } from "@/config/office"
@@ -15,9 +15,9 @@ import {
   locationLabel,
   type Activity,
 } from "./office-movement"
-import type { OfficeState } from "./office-simulation"
+import type { OfficeMode, OfficeState } from "./office-simulation"
 
-export type OfficeMode = "demo" | "live"
+export type { OfficeMode }
 
 export type CardLink = { label: string; href: string }
 
@@ -67,18 +67,45 @@ export function statusCardModel(
   const status = state.statuses[id]
   const movement = state.movement[id]
   const activity = activityOf(movement)
-  return {
+  const common = {
     id,
     name: employee.name,
     role: employee.role,
     agentTitle: employee.agentTitle,
-    mode: "demo",
     status,
     statusLabel: statusMeta[status].label,
-    rightNow: employee.tasks[status],
     location: locationLabel(movement),
     activity,
     activityLabel: ACTIVITY_LABEL[activity],
+  }
+  if (state.mode === "live") {
+    const entry = state.live?.employees[id]
+    if (!entry)
+      return {
+        ...common,
+        mode: "live",
+        rightNow: "Connecting to the live office…",
+        ticket: null,
+        progress: null,
+        needsYou: null,
+        recent: [],
+        links: LINKS[id],
+      }
+    return {
+      ...common,
+      mode: "live",
+      rightNow: entry.rightNow,
+      ticket: entry.ticket,
+      progress: entry.progress,
+      needsYou: entry.needsYou,
+      recent: entry.recent,
+      links: entry.links,
+    }
+  }
+  return {
+    ...common,
+    mode: "demo",
+    rightNow: employee.tasks[status],
     ticket: null,
     progress: null,
     needsYou: null,
@@ -88,6 +115,16 @@ export function statusCardModel(
     })),
     links: LINKS[id],
   }
+}
+
+/**
+ * "Agent title · role", or just one of them when they're the same (Pixel is
+ * a "Video Creator" either way). Shared by the status card and detail panel.
+ */
+export function roleLine(model: { agentTitle: string; role: string }) {
+  return model.agentTitle === model.role
+    ? model.role
+    : `${model.agentTitle} · ${model.role}`
 }
 
 /** The hover tooltip: name and one short status line. */

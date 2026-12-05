@@ -6,7 +6,11 @@ import {
   createInitialOfficeState,
   officeReducer,
 } from "@/lib/office-simulation"
-import { statusCardModel, tooltipLine } from "@/lib/office-status-card"
+import {
+  roleLine,
+  statusCardModel,
+  tooltipLine,
+} from "@/lib/office-status-card"
 
 describe("status card view-model", () => {
   it("describes every employee from the Demo state", () => {
@@ -89,5 +93,21 @@ describe("status card view-model", () => {
       instant: true,
     })
     expect(tooltipLine(statusCardModel(state, "quill"))).toBe("Idle · resting")
+  })
+})
+
+describe("role line", () => {
+  it("shows the agent title only when it differs from the role", () => {
+    const pixel = statusCardModel(createInitialOfficeState(), "pixel")
+    expect(pixel.agentTitle).toBe(pixel.role)
+    expect(roleLine(pixel)).toBe("Video Creator")
+    expect(roleLine({ agentTitle: "Research Agent", role: "Research" })).toBe(
+      "Research Agent · Research",
+    )
+    for (const id of OFFICE_EMPLOYEE_IDS) {
+      const line = roleLine(statusCardModel(createInitialOfficeState(), id))
+      const [first, second] = line.split(" · ")
+      expect(first).not.toBe(second)
+    }
   })
 })

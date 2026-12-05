@@ -91,7 +91,8 @@ describe("choosing the animation", () => {
     expect(animFor("idle", "resting", 0)).toBe("sleep")
     expect(animFor("idle", "gaming", 0)).toBe("sit")
     expect(animFor("idle", "meeting", 0)).toBe("sit")
-    expect(animFor("idle", "coffee-break", 0)).toBe("idle")
+    // DV-002C Phase 2: coffee at the pantry is the drink animation.
+    expect(animFor("idle", "coffee-break", 0)).toBe("drink")
   })
 
   it("drives the walk cycle by distance, not time", () => {

@@ -18,6 +18,7 @@ import {
   DESTINATION_LABEL,
   deskNode,
   getNode,
+  HANDOFF_STOPS,
   planRoute,
   spotsFor,
   type DestinationKind,
@@ -52,6 +53,8 @@ export type Activity =
   | "water-break"
   | "chatting"
   | "at-inbox"
+  | "at-door"
+  | "handing-off"
   | "standing"
 
 /** Where a walking employee actually is, read from the scene at dispatch time. */
@@ -74,6 +77,8 @@ export function activityOf(m: Movement): Activity {
   if (spot === "cooler") return "water-break"
   if (spot === "visit") return "chatting"
   if (spot === "inbox") return "at-inbox"
+  if (m.node.startsWith("door:")) return "at-door"
+  if (HANDOFF_STOPS.includes(m.node)) return "handing-off"
   return "standing"
 }
 
@@ -88,6 +93,8 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   "water-break": "At the water cooler",
   chatting: "Chatting with a colleague",
   "at-inbox": "Waiting at the inbox",
+  "at-door": "Waiting at the office door",
+  "handing-off": "Handing over work",
   standing: "Standing",
 }
 
@@ -125,6 +132,13 @@ export function locationLabel(m: Movement): string {
     case "inbox":
       return "Reception · approval inbox"
     default:
+      if (m.node.startsWith("door:"))
+        return `Office door · ${roomName(node.x, node.z)}`
+      if (m.node === "reception:hub") return "Reception · front desk"
+      if (m.node.startsWith("hall:door-")) {
+        const host = m.node.slice("hall:door-".length)
+        return `Hallway · outside ${host[0].toUpperCase()}${host.slice(1)}'s office`
+      }
       return roomName(node.x, node.z)
   }
 }
@@ -224,6 +238,8 @@ export function movementOptions(
   id: OfficeEmployeeId,
   status: EmployeeStatus,
   movement: Record<OfficeEmployeeId, Movement>,
+  /** Live mode: only idle colleagues may take a break (statuses are real). */
+  mode: "demo" | "live" = "demo",
 ): DestinationOption[] {
   const m = movement[id]
   const options: DestinationOption[] = []
@@ -247,6 +263,11 @@ export function movementOptions(
     let reason: string | undefined
     if (status === "working")
       reason = "Busy with a task: finish or pause it first"
+    else if (mode === "live" && status !== "idle")
+      reason =
+        status === "waiting"
+          ? "Waiting for you: resolve it on its page first"
+          : "Live: only idle colleagues take breaks"
     else if (here)
       reason = m.kind === "walking" ? "Already on the way" : "Already there"
     else if (!freeSpot(kind, id, movement)) reason = "All spots are taken"
@@ -275,6 +296,10 @@ export function arrivalMessage(name: string, node: string): string {
   if (spot === "window") return `${name} is looking out the window.`
   if (spot === "cooler") return `${name} stopped by the water cooler.`
   if (spot === "inbox") return `${name} is waiting at the reception inbox.`
+  if (node.startsWith("door:"))
+    return `${name} is waiting at their office door.`
+  if (HANDOFF_STOPS.includes(node))
+    return `${name} dropped off the finished work.`
   if (spot === "visit") {
     const host = node.slice("visit:".length)
     return `${name} dropped by ${host[0].toUpperCase()}${host.slice(1)}'s office for a chat.`

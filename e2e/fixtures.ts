@@ -65,11 +65,24 @@ type OfficeStats = { frames: number; drawMs: number[]; frameMs: number[] }
 
 export async function openOffice(
   page: Page,
-  { theme, roam = false }: { theme?: "light" | "dark"; roam?: boolean } = {},
+  {
+    theme,
+    roam = false,
+    mode = "demo",
+  }: {
+    theme?: "light" | "dark"
+    roam?: boolean
+    /**
+     * Live is the office's default when the database is reachable (DV-002C
+     * Phase 2). The Demo-mode specs ask for Demo explicitly (?mode=demo), so
+     * they never depend on what the test database holds.
+     */
+    mode?: "demo" | "live"
+  } = {},
 ) {
   if (theme)
     await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
-  await page.goto("/office")
+  await page.goto(mode === "demo" ? "/office?mode=demo" : "/office")
   await expect(officeView(page).getByTestId("office-canvas")).toBeVisible()
   await page.waitForFunction(
     () =>

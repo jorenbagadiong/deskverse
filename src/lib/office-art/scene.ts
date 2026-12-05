@@ -7,6 +7,7 @@
 import {
   getOfficeEmployee,
   OFFICE_BOUNDS,
+  officeEmployees,
   ROOMS,
   roomAt,
   WALLED_ROOMS,
@@ -14,7 +15,8 @@ import {
   type RoomId,
 } from "@/config/office"
 import { FURNITURE, type Furniture } from "@/lib/office-layout"
-import { WALLS } from "@/lib/office-navigation"
+import { estimateNameplate, nameplateRect, overlaps } from "@/lib/office-labels"
+import { HANDOFF_STOPS, NAV_NODES, WALLS } from "@/lib/office-navigation"
 
 import { createGrid, outline, type Grid } from "../office-sprites/raster"
 
@@ -820,15 +822,105 @@ export function doorPoint(room: RoomId): [number, number] {
   }
 }
 
-/** Screen-aligned name plaques above each door. */
-function plaqueItems(): ArtItem[] {
+/** Height of a plaque above the floor: just over the glass wall cap. */
+const PLAQUE_Y = WALL_HEIGHT + 0.55
+const PLAQUE_H = 11
+
+/**
+ * Where people stand or sit and stay a while (desks, seats, spots, doors,
+ * handoff stops): a plaque must never sit under their nameplates.
+ */
+export const RESTING_NODES = NAV_NODES.filter(
+  (n) =>
+    n.spot !== undefined ||
+    n.id.startsWith("door:") ||
+    HANDOFF_STOPS.includes(n.id),
+)
+
+/** The widest nameplate (the longest name), for placement checks. */
+const WIDEST = estimateNameplate(
+  officeEmployees.reduce((a, e) => (e.name.length > a.length ? e.name : a), ""),
+)
+
+/** Resting nameplates at zoom 1 (the largest they get relative to the art). */
+export const restingNameplates = () =>
+  RESTING_NODES.map((n) => {
+    const [x, y] = project(n.x, 0, n.z)
+    return { node: n.id, rect: nameplateRect(x, y, WIDEST) }
+  })
+
+function plaqueRectAt(text: string, x: number, z: number, y = PLAQUE_Y) {
+  const [sx, sy] = project(x, y, z)
+  const w = textWidth(text) + 6
+  return {
+    x: Math.round(sx - w / 2),
+    y: Math.round(sy - PLAQUE_H),
+    w,
+    h: PLAQUE_H,
+  }
+}
+
+/**
+ * Plaques hang on the back of their room (the north and west walls, which
+ * are the far side in this view), at the point nearest a back wall's middle
+ * where no resting nameplate and no other plaque overlaps them. Deterministic.
+ */
+type Anchor = [x: number, z: number, y: number]
+
+function plaqueAnchors(): Map<RoomId, Anchor> {
+  const plates = restingNameplates().map((p) => p.rect)
+  const chosen = new Map<RoomId, Anchor>()
+  const taken: ReturnType<typeof plaqueRectAt>[] = []
+  for (const room of WALLED_ROOMS) {
+    const text = plaqueText(room.id)
+    const { x0, x1, z0, z1 } = room.bounds
+    const along = (from: number, to: number) => {
+      const mid = (from + to) / 2
+      const steps: number[] = []
+      for (let d = 0; d <= (to - from) / 2 - 0.5; d += 0.25)
+        steps.push(...(d === 0 ? [mid] : [mid - d, mid + d]))
+      return steps
+    }
+    // Above the back walls first; failing that, on the floor just inside them.
+    const candidates: Anchor[] = [PLAQUE_Y, 0.15].flatMap((y) => {
+      const inset = y === PLAQUE_Y ? 0 : 0.45
+      return [
+        ...along(x0, x1).map((x): Anchor => [x, z0 + inset, y]),
+        ...along(z0, z1).map((z): Anchor => [x0 + inset, z, y]),
+      ]
+    })
+    const clear = candidates.find(([x, z, y]) => {
+      const rect = plaqueRectAt(text, x, z, y)
+      return (
+        !plates.some((p) => overlaps(rect, p)) &&
+        !taken.some((t) => overlaps(rect, t))
+      )
+    })
+    const at = clear ?? candidates[0]
+    chosen.set(room.id, at)
+    taken.push(plaqueRectAt(text, ...at))
+  }
+  return chosen
+}
+
+let anchors: Map<RoomId, Anchor> | null = null
+/** Where each room's plaque hangs: floor point (x, z) and height y. */
+export function plaqueAnchor(room: RoomId): Anchor {
+  anchors ??= plaqueAnchors()
+  return anchors.get(room)!
+}
+
+/**
+ * Screen-aligned name plaques on the back wall of each walled room. Drawn
+ * per frame (not in the static layer), so the renderer can hide one that a
+ * walking colleague's nameplate passes over.
+ */
+export function buildPlaques(): ArtItem[] {
   return WALLED_ROOMS.map((room) => {
     const text = plaqueText(room.id)
-    const [dx, dz] = doorPoint(room.id)
-    const [sx, sy] = project(dx, WALL_HEIGHT + 0.55, dz)
-    const w = textWidth(text) + 6
-    const h = 11
-    const rect = { x: Math.round(sx - w / 2), y: Math.round(sy - h), w, h }
+    const [ax, az, ay] = plaqueAnchor(room.id)
+    const rect = plaqueRectAt(text, ax, az, ay)
+    const { w, h } = rect
     const g = createGrid(w, h)
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
@@ -836,21 +928,19 @@ function plaqueItems(): ArtItem[] {
         g.px[y * w + x] = edge ? C.plaqueEdge : C.plaque
       }
     drawText(g, text, 3, 3, C.text)
-    // Two little posts down to the wall cap.
     return {
       id: `plaque:${room.id}`,
-      depth: depthOf(dx, dz, 0.6),
+      depth: depthOf(ax, az, 0.6),
       rect,
       grid: g,
     }
   })
 }
 
-/** Every static piece of art in the office. */
+/** Every static piece of art in the office (plaques: buildPlaques). */
 export function buildItems(): ArtItem[] {
   return [
     ...FURNITURE.filter((f) => f.kind !== "rug").map(furnitureItem),
     ...wallItems(),
-    ...plaqueItems(),
   ]
 }

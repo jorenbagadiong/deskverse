@@ -223,6 +223,28 @@ deployment and real AI integrations.
 Open http://localhost:3000/office. It's a simulator to watch, not a game:
 there is no player character. Click anyone to see what they're doing.
 
+- **Live mode (DV-002C Phase 2, the default when PostgreSQL is reachable):**
+  the seven employees show what your tickets are really doing, read from the
+  local database through a read-only, local-only `GET /api/office/state`,
+  polled about every 5 s while the page is visible. The office never writes
+  anything.
+  - Scout, Quill, Pixel and Vera follow their worker tasks: typing at the desk
+    while a task runs, celebrating and then **carrying the finished work** to
+    the next office in pipeline order (Scout → Quill → Pixel → Vera →
+    reception inbox → Tempo → Relay → Ledger), slumping on a failure.
+  - Anyone who **needs you** walks to the reception inbox (two spots; others
+    wait at their own door) with a worried face and a "!" bubble, and walks
+    back once you've resolved it. Blocked work waits at the desk with the
+    reason.
+  - Vera says how many videos wait for your approval; Tempo shows active
+    schedules and the next time; Relay counts publications (or says
+    publishing isn't set up on a database at migration 0009); Ledger is off
+    duty until DV-008A.
+  - A **"Worker offline"** banner (with the `yarn worker:start` hint) when no
+    worker has been seen for 15 s, the same rule as the campaign launch button.
+  - A **Live / Demo** toggle. Without the database the office opens in Demo
+    with one line saying why. `/office?mode=demo` opens straight in Demo.
+
 - **A 2D isometric pixel-art office** (DV-002C Phase 1 replaced the DV-002
   three.js office) on one floating "diorama" floor:
   - **A private glass-walled office for every employee**, in pipeline order:
@@ -235,20 +257,24 @@ there is no player character. Click anyone to see what they're doing.
     inbox. A hallway ring links every door.
 - **Seven chibi office workers**, original pixel art drawn in code: distinct
   hairstyles, outfits in their identity colors, accessories and props.
-  Animations: idle, walk, sit and type, wave, celebrate, slump and sleep.
+  Animations: idle, walk, sit and type, wave, celebrate, slump, sleep, carry
+  (a folder, for handoffs) and drink coffee (at the pantry).
 - **Click someone** for a status card pinned beside them (it follows them
   while they walk; a bottom sheet on phones); hover for a tooltip.
-- **Five simulated states** (idle, working, waiting for approval, completed,
-  failed). Status is never color-only: pose, face, bubble glyph, monitor light
-  and icon-and-label badges. Everything is labelled _Simulated_ (Demo mode).
+- **Five states** (idle, working, waiting for approval, completed, failed),
+  real in Live mode and simulated in Demo mode. Status is never color-only:
+  pose, face, bubble glyph, monitor light and icon-and-label badges. Demo
+  data is labelled _Simulated_; Live data carries a _Live_ tag with the time of
+  the last update.
 - **Movement and free roam:** Return to workstation / Visit the pantry / Rest
   in the lounge / Go to a gaming station / Go to the meeting room / Stop, with
   the same rules as before (working employees stay at their desk, one person
-  per spot). With **Free roam** on (the default), idle colleagues get up with a
+  per spot; in Live mode only idle colleagues take breaks). With **Free roam**
+  on (the default, except under reduced motion), idle colleagues get up with a
   purpose: coffee, the lounge, a game, a chat in a colleague's office, the
   window or the water cooler, then head back.
 - **Camera:** Entire office, Operations, Pantry, Lounge, Meeting Room,
-  Reception and each private office; drag to pan, scroll or pinch to zoom in
+  Reception and each private office; drag to pan, pinch or Ctrl/Cmd + scroll to zoom in
   whole steps (pixels stay sharp), and an exact Reset view. No rotation: flat
   sprites have one viewing angle.
 - **Full-width viewport and fullscreen**, with the team, details and activity
@@ -260,15 +286,13 @@ there is no player character. Click anyone to see what they're doing.
   reduced motion draws nothing. The office renderer is a ≈14 KB (gzip) lazy
   chunk that other pages never load (the old three.js chunk was ≈254 KB).
 
-**Next (Phase 2, not started):** a **Live mode** that shows what the team is
-really doing from your local database (`GET /api/office/state`), handoff walks
-between offices, waiting at the reception inbox, a worker-offline banner, and
-carry and coffee animations.
+**Next (Phase 3, not started):** polish.
 
 Details: [office architecture](docs/office-architecture.md).
 
-**Out of scope:** real AI agents in the office (Phase 2 reads their status),
-multiplayer, paid assets and deployment.
+**Out of scope:** running or controlling agents from the office (Live mode
+only reads their status; approving stays on the Approval Inbox), multiplayer,
+paid assets and deployment.
 
 ### Browser tests (Playwright)
 

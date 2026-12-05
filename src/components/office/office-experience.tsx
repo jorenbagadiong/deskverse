@@ -1,19 +1,31 @@
 "use client"
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import {
   Building2,
+  FlaskConical,
   LoaderCircle,
   Map as MapIcon,
   Maximize,
   Minimize,
+  Radio,
+  ServerOff,
   X,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { statusMeta } from "@/config/employee-status"
 import {
   getOfficeEmployee,
   OFFICE_EMPLOYEE_IDS,
@@ -29,6 +41,7 @@ import {
   liveRoom,
   type LiveStore,
 } from "@/lib/office-live"
+import { defaultFreeRoam, type OfficeLiveState } from "@/lib/office-live-state"
 import {
   locationLabel,
   movementOptions,
@@ -38,6 +51,8 @@ import {
 import {
   createInitialOfficeState,
   officeReducer,
+  type LiveLocations,
+  type OfficeMode,
 } from "@/lib/office-simulation"
 import { statusCardModel, tooltipLine } from "@/lib/office-status-card"
 import { cn } from "@/lib/utils"
@@ -49,9 +64,10 @@ import { EmployeeDetails } from "./employee-details"
 import { EmployeeList } from "./employee-list"
 import { OfficeMap } from "./office-map"
 import { RoomSwitcher } from "./room-switcher"
+import { ModeTag } from "./mode-tag"
 import { SceneErrorBoundary } from "./scene-error-boundary"
-import { SimulatedTag } from "./simulated-tag"
 import { StatusCard } from "./status-card"
+import { useOfficeLivePoll } from "./use-office-live"
 
 // The canvas renderer lives in its own chunk, loaded only in the browser.
 const OfficeCanvas = dynamic(() => import("./canvas/office-canvas"), {
@@ -63,12 +79,23 @@ type Display = "office" | "plan"
 
 /** How often free roam considers getting someone up (or moving them on). */
 export const WANDER_INTERVAL_MS = 4000
+/** How long a handoff walker waits at the next office before walking back. */
+export const HANDOFF_PAUSE_MS = 1500
+/** Seconds a finished employee celebrates before setting off (CELEBRATE_SECONDS). */
+const CELEBRATE_MS = 3000
 
 export function OfficeExperience() {
   const [state, dispatch] = useReducer(officeReducer, undefined, () =>
-    // Free roam is on: idle colleagues get up with a purpose.
-    createInitialOfficeState({ wander: true }),
+    // Live mode first (Demo if the database isn't reachable); free roam is on.
+    createInitialOfficeState({ wander: true, mode: "live" }),
   )
+  // Why the office fell back to Demo ("Database not running: showing demo").
+  const [notice, setNotice] = useState<string | null>(null)
+  // The polite live region's latest message (mode switches, live changes).
+  const [announcement, setAnnouncement] = useState<{
+    text: string
+    key: string
+  } | null>(null)
   // Live, per-frame positions written by the canvas (a mutable Map, not React state).
   const [live] = useState<React.RefObject<LiveStore>>(() => ({
     current: createLiveStore(createInitialOfficeState().movement),
@@ -81,6 +108,10 @@ export function OfficeExperience() {
   const reducedMotion = usePrefersReducedMotion()
   const { resolvedTheme } = useTheme()
   const showOffice = display === "office"
+  const stateRef = useRef(state)
+  useEffect(() => {
+    stateRef.current = state
+  })
 
   // When each status last changed (drives the short completion celebration).
   const statusChangedAt = useRef(
@@ -127,7 +158,118 @@ export function OfficeExperience() {
 
   // The floor plan doesn't animate walks, so moves there are instant.
   const instant = reducedMotion || !showOffice
+  /** Live positions of everyone (walkers are mid-corridor), for live actions. */
+  const locations = (): LiveLocations | undefined =>
+    showOffice
+      ? Object.fromEntries(
+          OFFICE_EMPLOYEE_IDS.map((id) => [id, liveLocation(live.current, id)]),
+        )
+      : undefined
+
+  // An announcement holds until the selection changes or the owner acts in
+  // the panel; then the selected employee's own line is read again.
+  const selectionKey = String(state.selectedId)
+  const announce = (text: string) =>
+    setAnnouncement({ text, key: selectionKey })
+
+  // Set once the owner picks a mode themselves (overrides ?mode=demo).
+  const [modeChosen, setModeChosen] = useState(false)
+  const switchMode = (mode: OfficeMode, reason: string | null = null) => {
+    if (!reason) setModeChosen(true)
+    dispatch({ type: "setMode", mode, from: locations(), instant })
+    setNotice(reason)
+    announce(
+      reason ??
+        (mode === "live"
+          ? "Live mode: statuses come from your tickets."
+          : "Demo mode: statuses are simulated."),
+    )
+  }
+
+  // ?mode=demo opens straight in Demo mode (bookmarks, tests). Unknown (null)
+  // until hydrated, so nothing is fetched before it's known.
+  const demoParam = useSyncExternalStore(
+    noSubscription,
+    () => new URLSearchParams(window.location.search).get("mode") === "demo",
+    () => null,
+  )
+  useEffect(() => {
+    if (demoParam) dispatch({ type: "setMode", mode: "demo" })
+  }, [demoParam])
+
+  // Live mode: poll the read-only office endpoint while the page is visible.
+  useOfficeLivePoll({
+    active:
+      state.mode === "live" &&
+      demoParam !== null &&
+      (demoParam === false || modeChosen),
+    onState: (next: OfficeLiveState) => {
+      const prev = stateRef.current.live
+      dispatch({ type: "liveUpdate", state: next, from: locations(), instant })
+      // Announce real changes only (not the first snapshot, not every poll).
+      if (!prev) return
+      const changed = OFFICE_EMPLOYEE_IDS.filter(
+        (id) => prev.employees[id].status !== next.employees[id].status,
+      )
+      if (changed.length > 0)
+        announce(
+          changed
+            .map(
+              (id) =>
+                `${getOfficeEmployee(id).name} is now ${statusMeta[next.employees[id].status].label.toLowerCase()}`,
+            )
+            .join(". ") + ".",
+        )
+    },
+    onFallback: (reason) => switchMode("demo", reason),
+  })
+
+  // Decision 4: free roam starts off under reduced motion (in both modes),
+  // until the owner flips the switch themselves.
+  const roamTouched = useRef(false)
+  useEffect(() => {
+    if (!roamTouched.current)
+      dispatch({ type: "setWander", on: defaultFreeRoam(reducedMotion) })
+  }, [reducedMotion])
+
+  // Handoff walks: celebrate, set off with the folder, wait at the door,
+  // return. One timer per handoff phase; other handoffs never reset it (the
+  // reducer ignores a timer whose handoff or phase has moved on).
+  const handoffTimers = useRef(new Map<string, number>())
+  useEffect(() => {
+    const timers = handoffTimers.current
+    for (const id of OFFICE_EMPLOYEE_IDS) {
+      const h = state.handoffs[id]
+      if (!h || h.phase === "out") continue
+      const key = `${id}:${h.id}:${h.phase}`
+      if (timers.has(key)) continue
+      const depart = h.phase === "celebrating"
+      timers.set(
+        key,
+        window.setTimeout(
+          () => {
+            timers.delete(key)
+            dispatch({
+              type: depart ? "handoffDepart" : "handoffReturn",
+              id,
+              handoff: h.id,
+              from: liveLocation(live.current, id),
+            })
+          },
+          depart ? CELEBRATE_MS : HANDOFF_PAUSE_MS,
+        ),
+      )
+    }
+  }, [state.handoffs, live])
+  useEffect(() => {
+    const timers = handoffTimers.current
+    return () => {
+      for (const t of timers.values()) window.clearTimeout(t)
+      timers.clear()
+    }
+  }, [])
   const move = (id: OfficeEmployeeId, option: DestinationOption["kind"]) => {
+    setAnnouncement(null)
     if (option === "stop") {
       const at = from(id)
       if (at) dispatch({ type: "stop", id, at })
@@ -170,9 +312,29 @@ export function OfficeExperience() {
 
   const tooltipFor = (id: OfficeEmployeeId) =>
     tooltipLine(statusCardModel(state, id))
-  const inboxCount = OFFICE_EMPLOYEE_IDS.filter(
-    (id) => state.statuses[id] === "waiting",
-  ).length
+  const isLive = state.mode === "live"
+  // Live: the approval inbox's pending count; Demo: who is waiting.
+  const inboxCount = isLive
+    ? (state.live?.inbox.pending ?? 0)
+    : OFFICE_EMPLOYEE_IDS.filter((id) => state.statuses[id] === "waiting")
+        .length
+  // Live: who needs the owner (worried face, "!" bubble). Keyed by content,
+  // so a poll that changes nothing doesn't make the canvas draw a frame.
+  const attentionKey = OFFICE_EMPLOYEE_IDS.filter(
+    (id) => state.mode === "live" && !!state.live?.employees[id].needsYou,
+  ).join(",")
+  const attention = useMemo(
+    () =>
+      Object.fromEntries(
+        attentionKey
+          .split(",")
+          .filter(Boolean)
+          .map((id) => [id, true]),
+      ) as Partial<Record<OfficeEmployeeId, boolean>>,
+    [attentionKey],
+  )
+  const workerOffline = isLive && state.live?.worker.online === false
+  const updatedAt = state.live?.generatedAt ?? null
 
   const plan = (notice?: string) => (
     <OfficeMap
@@ -200,7 +362,7 @@ export function OfficeExperience() {
       >
         <p id="office-view-help" className="sr-only">
           {showOffice
-            ? "Pixel-art office seen from above at an angle: seven private glass-walled offices, a meeting room, pantry, gaming and rest lounge and reception around a hallway. Drag to pan, scroll or pinch to zoom, and click someone to see what they are doing. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
+            ? "Pixel-art office seen from above at an angle: seven private glass-walled offices, a meeting room, pantry, gaming and rest lounge and reception around a hallway. Drag to pan, pinch or Ctrl/Cmd + scroll to zoom (a plain scroll moves the page), and click someone to see what they are doing. Use the room buttons to focus a room. Every action is also available from the employee list and detail panel below."
             : "Floor plan of the office with one button per employee in their own office, and who is in each room."}
         </p>
         <ul className="sr-only" aria-label="Rooms and door plaques">
@@ -228,6 +390,7 @@ export function OfficeExperience() {
               theme={resolvedTheme === "light" ? "light" : "dark"}
               reducedMotion={reducedMotion}
               inboxCount={inboxCount}
+              attention={attention}
               live={live}
               cameraRef={camera}
               onSelect={select}
@@ -241,13 +404,33 @@ export function OfficeExperience() {
         )}
 
         {showOffice && model ? (
-          <StatusCard model={model} ref={card} onClose={() => select(null)} />
+          <StatusCard
+            model={model}
+            updatedAt={updatedAt}
+            ref={card}
+            onClose={() => select(null)}
+          />
         ) : null}
 
         {/* Overlays: kept to the edges so they never cover the team */}
         <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col items-start gap-2">
-            <SimulatedTag className="pointer-events-auto bg-surface/90 backdrop-blur" />
+            <ModeTag
+              mode={state.mode}
+              updatedAt={updatedAt}
+              className="pointer-events-auto bg-surface/90 backdrop-blur"
+            />
+            {notice ? (
+              <p
+                data-office-notice=""
+                className="pointer-events-auto max-w-full rounded-lg bg-surface/90 px-2.5 py-1 text-xs text-muted-foreground ring-1 ring-border backdrop-blur"
+              >
+                {notice}
+              </p>
+            ) : null}
+            {workerOffline ? (
+              <WorkerOfflineBanner className="pointer-events-auto" />
+            ) : null}
             {fullscreen.active && selectedId ? (
               <p className="pointer-events-auto max-w-full truncate rounded-lg bg-surface/90 px-2.5 py-1 text-xs ring-1 ring-border backdrop-blur">
                 <span className="font-semibold">
@@ -259,7 +442,35 @@ export function OfficeExperience() {
               </p>
             ) : null}
           </div>
-          <div className="flex items-start gap-2">
+          <div className="flex flex-wrap items-start justify-end gap-2">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label="Office mode"
+              value={state.mode}
+              onValueChange={(value) => {
+                if (value && value !== state.mode)
+                  switchMode(value as OfficeMode)
+              }}
+              className="pointer-events-auto bg-surface/90 backdrop-blur"
+            >
+              <ToggleGroupItem
+                value="live"
+                className="data-[state=on]:text-primary"
+              >
+                <Radio aria-hidden="true" />
+                Live
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="demo"
+                className="data-[state=on]:text-primary"
+              >
+                <FlaskConical aria-hidden="true" />
+                Demo
+              </ToggleGroupItem>
+            </ToggleGroup>
             <ToggleGroup
               type="single"
               variant="outline"
@@ -370,15 +581,17 @@ export function OfficeExperience() {
               <span className="block text-xs text-muted-foreground">
                 Idle colleagues get up for coffee, a game, a chat or the window,
                 then head back. Working colleagues stay at their desk.
+                {reducedMotion ? " Off by default with reduced motion." : ""}
               </span>
             </span>
             <input
               type="checkbox"
               role="switch"
               checked={state.wander}
-              onChange={(e) =>
+              onChange={(e) => {
+                roamTouched.current = true
                 dispatch({ type: "setWander", on: e.target.checked })
-              }
+              }}
               className="size-4 accent-primary"
             />
           </label>
@@ -388,15 +601,26 @@ export function OfficeExperience() {
           status={selectedStatus}
           model={model}
           movement={selectedId ? state.movement[selectedId] : null}
+          mode={state.mode}
+          updatedAt={updatedAt}
+          announcement={
+            announcement?.key === selectionKey ? announcement.text : null
+          }
           moveOptions={
             selectedId && selectedStatus
-              ? movementOptions(selectedId, selectedStatus, state.movement)
+              ? movementOptions(
+                  selectedId,
+                  selectedStatus,
+                  state.movement,
+                  state.mode,
+                )
               : []
           }
           onMove={(option) => {
             if (selectedId) move(selectedId, option)
           }}
           onSetStatus={(status) => {
+            setAnnouncement(null)
             if (selectedId)
               dispatch({
                 type: "setStatus",
@@ -409,9 +633,62 @@ export function OfficeExperience() {
           onClose={() => select(null)}
         />
         <div className="min-w-0 md:col-span-2 xl:col-span-1">
-          <ActivityFeed entries={state.activity} />
+          <ActivityFeed
+            entries={state.activity}
+            mode={state.mode}
+            updatedAt={updatedAt}
+          />
         </div>
       </div>
+    </div>
+  )
+}
+
+const noSubscription = () => () => {}
+
+/**
+ * "Worker offline": the full explanation from 640 px up; below that a
+ * one-line pill that expands on tap, so it never covers the office.
+ */
+function WorkerOfflineBanner({ className }: { className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div
+      role="status"
+      data-worker-offline=""
+      data-expanded={open ? "" : undefined}
+      className={cn("flex max-w-xs flex-col items-start gap-1", className)}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="worker-offline-details"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/95 px-2.5 text-xs font-semibold ring-1 ring-status-waiting/50 backdrop-blur sm:hidden"
+      >
+        <ServerOff
+          aria-hidden="true"
+          className="size-3.5 text-status-waiting"
+        />
+        Worker offline
+      </button>
+      <p
+        id="worker-offline-details"
+        className={cn(
+          "items-start gap-1.5 rounded-lg bg-surface/95 px-2.5 py-1.5 text-xs ring-1 ring-status-waiting/50 backdrop-blur sm:flex",
+          open ? "flex" : "hidden",
+        )}
+      >
+        <ServerOff
+          aria-hidden="true"
+          className="mt-px size-3.5 shrink-0 text-status-waiting max-sm:hidden"
+        />
+        <span>
+          <span className="font-semibold max-sm:sr-only">Worker offline.</span>{" "}
+          Scout, Quill, Pixel and Vera wait in their offices. Start one with
+          yarn worker:start.
+        </span>
+      </p>
     </div>
   )
 }

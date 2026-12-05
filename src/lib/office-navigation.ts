@@ -65,7 +65,13 @@ export type NavNode = {
   spot?: SpotKind
 }
 
-export type DestinationKind = SpotKind
+/**
+ * Where someone can be sent. Besides the spots: "door", their own office
+ * door (Live mode: waiting for the owner when the inbox is full), and
+ * "handoff", the hallway outside the next office (or the reception desk)
+ * where finished work is carried (Live mode).
+ */
+export type DestinationKind = SpotKind | "door" | "handoff"
 
 /** Collision radius used to check that every corridor clears the furniture. */
 export const WALKER_RADIUS = 0.25
@@ -147,6 +153,16 @@ export const WINDOW_SPOTS = ["window:1", "window:2"] as const
 export const COOLER_SPOTS = ["cooler:1", "cooler:2"] as const
 export const INBOX_SPOTS = ["inbox:1", "inbox:2"] as const
 export const VISIT_SPOTS = OFFICE_EMPLOYEE_IDS.map((id) => `visit:${id}`)
+/** Handoff stops: outside each office door, and the reception desk. */
+export const RECEPTION_HANDOFF = "reception:hub"
+export const handoffStop = (to: OfficeEmployeeId | "inbox") =>
+  to === "inbox" ? RECEPTION_HANDOFF : hallNode(to)
+export const HANDOFF_STOPS = [
+  ...OFFICE_EMPLOYEE_IDS.map((id) => hallNode(id)),
+  RECEPTION_HANDOFF,
+]
+/** Waiting for the owner at your own door (Live mode, inbox full). */
+export const doorNode = (id: OfficeEmployeeId) => `door:${id}`
 
 /** Meeting Room path around the table. */
 const MEET = { north: 8.0, south: 12.1, west: 0.6, east: 6.5 } as const
@@ -591,6 +607,10 @@ export function spotsFor(
       return COOLER_SPOTS
     case "inbox":
       return INBOX_SPOTS
+    case "door":
+      return [doorNode(id)]
+    case "handoff":
+      return HANDOFF_STOPS
     case "visit": {
       // Never your own office; start with the next colleague in pipeline order.
       const i = OFFICE_EMPLOYEE_IDS.indexOf(id)
@@ -609,6 +629,8 @@ export const DESTINATION_LABEL: Record<DestinationKind, string> = {
   cooler: "water cooler",
   visit: "a colleague's office",
   inbox: "reception inbox",
+  door: "office door",
+  handoff: "next office",
 }
 
 /** The room a navigation node is in. */

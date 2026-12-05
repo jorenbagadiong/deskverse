@@ -134,22 +134,31 @@ export function animFor(
   status: EmployeeStatus,
   activity: Activity,
   sinceStatus: number,
+  options: { carrying?: boolean; reducedMotion?: boolean } = {},
 ): Anim {
   switch (activity) {
     case "walking":
-      return "walk"
+      // Live handoffs: the folder is carried on the way out.
+      return options.carrying && !options.reducedMotion ? "carry" : "walk"
     case "at-desk":
       if (status === "working") return "type"
       if (status === "waiting") return "wave"
       if (status === "failed") return "slump"
       if (status === "completed")
-        return sinceStatus < CELEBRATE_SECONDS ? "celebrate" : "sit"
+        // Reduced motion skips the celebration; the face and bubble still say it.
+        return sinceStatus < CELEBRATE_SECONDS && !options.reducedMotion
+          ? "celebrate"
+          : "sit"
       return "sit"
     case "resting":
       return "sleep"
     case "gaming":
     case "meeting":
       return "sit"
+    case "coffee-break":
+      if (status === "waiting") return "wave"
+      if (status === "failed") return "slump"
+      return "drink"
     default:
       // Standing about: pantry, window, water cooler, a chat, the inbox.
       if (status === "waiting") return "wave"
@@ -168,6 +177,8 @@ const STILL_FRAME: Record<Anim, number> = {
   celebrate: 2,
   slump: 2,
   sleep: 0,
+  carry: 0,
+  drink: 0,
 }
 
 export function characterLook(input: {
@@ -182,20 +193,29 @@ export function characterLook(input: {
   /** Per-employee phase so loops don't play in lockstep. */
   phase: number
   reducedMotion: boolean
+  /** Live: carrying finished work to the next office. */
+  carrying?: boolean
+  /** Live: the owner is needed (worried face, "!" bubble). */
+  attention?: boolean
 }): CharacterView {
-  const anim = animFor(input.status, input.activity, input.sinceStatus)
+  const anim = animFor(input.status, input.activity, input.sinceStatus, {
+    carrying: input.carrying,
+    reducedMotion: input.reducedMotion,
+  })
   const still = input.reducedMotion
   const frame =
-    anim === "walk"
-      ? Math.floor((input.stride / STRIDE) * FRAMES.walk) % FRAMES.walk
+    anim === "walk" || anim === "carry"
+      ? Math.floor((input.stride / STRIDE) * FRAMES[anim]) % FRAMES[anim]
       : still
         ? STILL_FRAME[anim]
         : Math.floor((input.time + input.phase) * FPS[anim]) % FRAMES[anim]
   const face: Face =
     anim === "sleep"
       ? { eyes: "closed", mouth: "flat" }
-      : expressionFor(input.status, input.look)
-  const bubble = bubbleFor(input.status, anim === "sleep")
+      : input.attention
+        ? { eyes: "worried", mouth: "o" }
+        : expressionFor(input.status, input.look)
+  const bubble = bubbleFor(input.status, anim === "sleep", input.attention)
   return {
     anim,
     frame,
@@ -203,6 +223,6 @@ export function characterLook(input: {
     face,
     bubble,
     bubbleFrame: still ? 0 : Math.floor(input.time * 3) % 3,
-    looping: !still && anim !== "walk",
+    looping: !still && anim !== "walk" && anim !== "carry",
   }
 }

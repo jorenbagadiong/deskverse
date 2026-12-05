@@ -40,6 +40,8 @@ import {
  *   POST /database/online    accept them again
  *   POST /worker/stop        stop the orchestrator worker (SIGTERM)
  *   POST /worker/start       (re)start it
+ *   POST /database/name      the scratch database's name (never credentials),
+ *                            so a spec can seed it (e.g. the office's Live mode)
  *
  * Scout (DV-005A): the app and worker run with research switched on, and
  * the worker reaches only local fixture sites through Scout's test
@@ -306,6 +308,7 @@ async function main() {
     const action = request.url
     void (async () => {
       try {
+        if (action === "/database/name") return done(200, { ok: true, name })
         if (action === "/database/offline") setOffline(true)
         else if (action === "/database/online") setOffline(false)
         else if (action === "/restart") {

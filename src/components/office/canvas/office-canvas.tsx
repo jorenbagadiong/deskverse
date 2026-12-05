@@ -31,6 +31,8 @@ export type OfficeCanvasProps = {
   theme: Theme
   reducedMotion: boolean
   inboxCount: number
+  /** Live mode: who needs the owner (worried face, "!" bubble). */
+  attention: Partial<Record<OfficeEmployeeId, boolean>>
   live: React.RefObject<LiveStore>
   cameraRef: React.Ref<CameraApi>
   onSelect: (id: OfficeEmployeeId | null) => void
@@ -61,6 +63,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     theme,
     reducedMotion,
     inboxCount,
+    attention,
     live,
     cameraRef,
     onSelect,
@@ -90,11 +93,14 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
       const el = labels.current[e.id]
       const p = info.people[e.id]
       if (!el || !p) continue
-      el.style.setProperty("opacity", p.visible ? "1" : "0")
-      el.style.setProperty(
-        "transform",
-        `translate(-50%, 0) translate(${p.x.toFixed(1)}px, ${(p.y + 4).toFixed(1)}px)`,
-      )
+      // Laid out by the renderer: nudged apart where nameplates would overlap.
+      const at = info.labels[e.id]
+      el.style.setProperty("opacity", p.visible && at ? "1" : "0")
+      if (at)
+        el.style.setProperty(
+          "transform",
+          `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`,
+        )
     }
     const tip = tooltip.current
     const hoveredPerson = hovered.current ? info.people[hovered.current] : null
@@ -155,6 +161,17 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     renderer.current?.setTheme(theme)
   }, [theme])
 
+  // The nameplates' real sizes feed the renderer's label layout.
+  useEffect(() => {
+    const sizes = Object.fromEntries(
+      officeEmployees.flatMap((e) => {
+        const el = labels.current[e.id]
+        return el ? [[e.id, { w: el.offsetWidth, h: el.offsetHeight }]] : []
+      }),
+    )
+    renderer.current?.setLabelSizes(sizes)
+  }, [selectedId])
+
   useEffect(() => {
     renderer.current?.update({
       statuses,
@@ -165,6 +182,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
       view,
       reducedMotion,
       inboxCount,
+      attention,
     })
   }, [
     statuses,
@@ -175,6 +193,7 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     view,
     reducedMotion,
     inboxCount,
+    attention,
   ])
 
   useImperativeHandle(
@@ -262,11 +281,17 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     }
   }
 
-  // Wheel zoom needs a non-passive listener to keep the page from scrolling.
+  // A plain wheel scrolls the page (no scroll trap). Ctrl/Cmd + wheel, which
+  // is also how trackpad pinches arrive, zooms the office one whole step at
+  // a time; that needs a non-passive listener to stop the browser zooming.
   useEffect(() => {
     const el = canvas.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        wheel.current = 0
+        return
+      }
       e.preventDefault()
       wheel.current += e.deltaY
       if (Math.abs(wheel.current) < WHEEL_STEP) return
@@ -313,8 +338,10 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
             className={cn(
               "absolute top-0 left-0 rounded-full px-1.5 py-px text-[10px] leading-4 font-semibold whitespace-nowrap opacity-0 shadow-flat ring-1 select-none",
               employee.id === selectedId
-                ? "bg-primary text-primary-foreground ring-primary"
-                : "bg-surface/90 text-foreground ring-border",
+                ? "z-20 bg-primary text-primary-foreground ring-primary"
+                : employee.id === hoveredId
+                  ? "z-10 bg-surface text-foreground ring-primary/60"
+                  : "bg-surface/90 text-foreground ring-border",
             )}
           >
             {employee.name}

@@ -32,10 +32,10 @@ import {
   type DestinationOption,
   type Movement,
 } from "@/lib/office-movement"
-import { simulatedActions } from "@/lib/office-simulation"
-import type { StatusCardModel } from "@/lib/office-status-card"
+import { simulatedActions, type OfficeMode } from "@/lib/office-simulation"
+import { roleLine, type StatusCardModel } from "@/lib/office-status-card"
 
-import { SimulatedTag } from "./simulated-tag"
+import { ModeTag } from "./mode-tag"
 
 const intentVariant = {
   primary: "default",
@@ -56,6 +56,9 @@ export function EmployeeDetails({
   selectedId,
   status,
   model,
+  mode = "demo",
+  updatedAt = null,
+  announcement = null,
   movement,
   moveOptions,
   onMove,
@@ -63,6 +66,11 @@ export function EmployeeDetails({
   onClose,
 }: {
   selectedId: OfficeEmployeeId | null
+  /** Live: statuses come from the database; simulated controls are hidden. */
+  mode?: OfficeMode
+  updatedAt?: string | null
+  /** The latest office-wide announcement (mode switch, live change), if newer. */
+  announcement?: string | null
   status: EmployeeStatus | null
   /** The same view-model the status card reads, so the two never disagree. */
   model: StatusCardModel | null
@@ -162,11 +170,8 @@ export function EmployeeDetails({
               <h2 id="employee-details-title" className="text-title">
                 {employee.name}
               </h2>
-              <p className="text-sm text-muted-foreground">
-                {employee.agentTitle}
-                {employee.role !== employee.agentTitle
-                  ? ` · ${employee.role}`
-                  : null}
+              <p data-panel-role="" className="text-sm text-muted-foreground">
+                {roleLine(employee)}
               </p>
             </div>
             <Button
@@ -191,14 +196,16 @@ export function EmployeeDetails({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-medium">Current status</h3>
-              <SimulatedTag />
+              <ModeTag mode={mode} updatedAt={updatedAt} />
             </div>
             <StatusBadge data-status-badge="" status={status} />
             <p className="text-xs text-muted-foreground">
               {statusMeta[status].description}
             </p>
             <p data-status-message="" className="text-sm">
-              <span className="sr-only">Simulated task: </span>
+              <span className="sr-only">
+                {mode === "live" ? "Live: " : "Simulated task: "}
+              </span>
               {model?.rightNow ?? employee.tasks[status]}
             </p>
           </div>
@@ -250,57 +257,72 @@ export function EmployeeDetails({
             </div>
           ) : null}
 
-          <div data-panel-item="" className="space-y-2">
-            <h3 className="text-sm font-medium">Simulated actions</h3>
-            <div className="flex flex-wrap gap-2">
-              {simulatedActions[status].map((action) => (
-                <Button
-                  key={action.id}
-                  size="sm"
-                  variant={intentVariant[action.intent]}
-                  onClick={() => {
-                    onSetStatus(action.next)
-                    // The clicked button disappears with the old state; keep focus nearby.
-                    statusBlock.current?.focus()
-                  }}
-                >
-                  {action.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <div data-panel-item="" className="space-y-2">
-            <h3 id="set-state-label" className="text-sm font-medium">
-              Set state directly
-            </h3>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={1}
-              aria-labelledby="set-state-label"
-              value={status}
-              onValueChange={(value) => {
-                if (value) onSetStatus(value as EmployeeStatus)
-              }}
-              className="w-full flex-wrap"
+          {mode === "live" ? (
+            <p
+              data-panel-item=""
+              data-live-note=""
+              className="rounded-xl bg-surface-sunken p-3 text-sm text-muted-foreground ring-1 ring-border"
             >
-              {EMPLOYEE_STATUSES.map((s) => (
-                <ToggleGroupItem key={s} value={s}>
-                  {statusMeta[s].label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
+              Live: statuses come from your tickets.
+            </p>
+          ) : null}
+
+          {mode === "demo" ? (
+            <>
+              <div data-panel-item="" className="space-y-2">
+                <h3 className="text-sm font-medium">Simulated actions</h3>
+                <div className="flex flex-wrap gap-2">
+                  {simulatedActions[status].map((action) => (
+                    <Button
+                      key={action.id}
+                      size="sm"
+                      variant={intentVariant[action.intent]}
+                      onClick={() => {
+                        onSetStatus(action.next)
+                        // The clicked button disappears with the old state; keep focus nearby.
+                        statusBlock.current?.focus()
+                      }}
+                    >
+                      {action.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div data-panel-item="" className="space-y-2">
+                <h3 id="set-state-label" className="text-sm font-medium">
+                  Set state directly
+                </h3>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  spacing={1}
+                  aria-labelledby="set-state-label"
+                  value={status}
+                  onValueChange={(value) => {
+                    if (value) onSetStatus(value as EmployeeStatus)
+                  }}
+                  className="w-full flex-wrap"
+                >
+                  {EMPLOYEE_STATUSES.map((s) => (
+                    <ToggleGroupItem key={s} value={s}>
+                      {statusMeta[s].label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+            </>
+          ) : null}
         </div>
       )}
 
       {/* One polite announcement for selection and status changes. */}
       <p aria-live="polite" className="sr-only">
-        {employee && status
-          ? `${employee.name}: ${statusMeta[status].label} (simulated status). ${location ?? ""}`
-          : ""}
+        {announcement ??
+          (employee && status
+            ? `${employee.name}: ${statusMeta[status].label} (${mode === "live" ? "live" : "simulated"} status). ${location ?? ""}`
+            : "")}
       </p>
     </section>
   )

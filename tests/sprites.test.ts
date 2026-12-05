@@ -142,3 +142,99 @@ describe("faces and facings", () => {
     expect(dirFromHeading(0)).toBe("SW")
   })
 })
+
+describe("carry and drink (DV-002C Phase 2)", () => {
+  const vera = (dir: "SE" | "NE" | "SW" | "NW", anim: Anim, n: number) =>
+    frame("vera", dir, anim, n)
+  const has = (g: Grid, index: number) => g.px.includes(index)
+
+  it("has 8 carry frames and 6 drink frames", () => {
+    expect(FRAMES.carry).toBe(8)
+    expect(FRAMES.drink).toBe(6)
+  })
+
+  it("draws the same pixels every time (golden fingerprints)", () => {
+    const golden = {
+      "carry SE": [
+        "02455799",
+        "112ded2c",
+        "4571af12",
+        "112ded2c",
+        "02455799",
+        "8147291e",
+      ],
+      "carry NE": [
+        "9d124738",
+        "4799e1bd",
+        "d3093eeb",
+        "4799e1bd",
+        "9d124738",
+        "1f47f149",
+      ],
+      "drink SE": [
+        "882fa4c2",
+        "d54ba906",
+        "c80ff6c4",
+        "c1b22391",
+        "c1b22391",
+        "c80ff6c4",
+      ],
+      "drink NE": [
+        "04e08439",
+        "41e90d61",
+        "0f3b0ffb",
+        "e0e48467",
+        "e0e48467",
+        "0f3b0ffb",
+      ],
+    }
+    for (const [name, prints] of Object.entries(golden)) {
+      const [anim, dir] = name.split(" ") as [Anim, "SE" | "NE"]
+      expect(prints.map((_, n) => fingerprint(vera(dir, anim, n).px))).toEqual(
+        prints,
+      )
+    }
+  })
+
+  it("SE and NE are drawn; SW and NW are exact mirrors", () => {
+    for (const id of OFFICE_EMPLOYEE_IDS)
+      for (const anim of ["carry", "drink"] as const)
+        for (let n = 0; n < FRAMES[anim]; n++) {
+          expect(frame(id, "SW", anim, n).px).toEqual(
+            mirror(frame(id, "SE", anim, n)).px,
+          )
+          expect(frame(id, "NW", anim, n).px).toEqual(
+            mirror(frame(id, "NE", anim, n)).px,
+          )
+        }
+  })
+
+  it("carries a folder in both hands, seen from the front and behind", () => {
+    for (let n = 0; n < FRAMES.carry; n++) {
+      expect(has(vera("SE", "carry", n), K.folder)).toBe(true)
+      expect(has(vera("NE", "carry", n), K.folder)).toBe(true)
+    }
+    // The prop is put away while carrying, and walking shows no folder.
+    expect(has(vera("SE", "walk", 0), K.folder)).toBe(false)
+    // Legs move through the cycle like the walk.
+    const prints = new Set(
+      Array.from({ length: FRAMES.carry }, (_, n) =>
+        fingerprint(vera("SE", "carry", n).px),
+      ),
+    )
+    expect(prints.size).toBeGreaterThan(2)
+  })
+
+  it("lifts the mug to the mouth and back", () => {
+    const top = (g: Grid) => {
+      const i = g.px.indexOf(K.coffee)
+      return i < 0 ? Infinity : Math.floor(i / g.w)
+    }
+    const rows = Array.from({ length: FRAMES.drink }, (_, n) =>
+      top(vera("SE", "drink", n)),
+    )
+    expect(rows.every(Number.isFinite)).toBe(true)
+    expect(rows[3]).toBeLessThan(rows[0])
+    expect(rows[5]).toBeGreaterThan(rows[3])
+  })
+})

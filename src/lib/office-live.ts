@@ -84,7 +84,7 @@ export function liveLocation(
   return { point: [e.x, e.y, e.z], node: e.node, edge: e.edge }
 }
 
-/** Room someone is in right now (the corridor belongs to the Operations Room). */
+/** Room someone is in right now (the hallway counts as "operations"). */
 export function liveRoom(
   store: LiveStore,
   id: OfficeEmployeeId,

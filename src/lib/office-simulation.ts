@@ -1,10 +1,12 @@
 /**
- * Simulated task state machine for the office (Demo mode).
+ * The office's state machine: statuses, movement, activity and free roam.
  *
- * Everything here is SIMULATED: no agent runs, nothing is sent anywhere.
- * The reducer is the single integration point for real agent workflows later:
- * replace `dispatch({ type: "setStatus" })` calls with events from a local
- * workflow runner and the scene, list and panel update unchanged.
+ * Demo mode: statuses are SIMULATED (`setStatus` from the simulated actions);
+ * no agent runs, nothing is sent anywhere.
+ * Live mode (DV-002C Phase 2): statuses come from the local database through
+ * `liveUpdate` (GET /api/office/state); simulated actions are ignored. The
+ * same rules (claimed spots, capacities, busy reasons, BREAK_TICKS) apply in
+ * both modes, plus handoff walks and waiting for the owner at the inbox.
  */
 import { statusMeta, type EmployeeStatus } from "@/config/employee-status"
 import {
@@ -16,8 +18,16 @@ import {
 } from "@/config/office"
 
 import {
+  handoffsBetween,
+  NEXT_STOP,
+  STAGE_EMPLOYEES,
+  type LiveEmployee,
+  type OfficeLiveState,
+} from "./office-live-state"
+import {
   activityOf,
   arrivalMessage,
+  claimedNode,
   freeSpot,
   isAtDesk,
   isHeadingTo,
@@ -30,7 +40,11 @@ import {
 import {
   DESTINATION_LABEL,
   deskNode,
+  doorNode,
   getNode,
+  HANDOFF_STOPS,
+  handoffStop,
+  INBOX_SPOTS,
   planRoute,
   spotsFor,
   type DestinationKind,
@@ -113,7 +127,30 @@ export type ActivityEntry = {
   message: string
 }
 
+export type OfficeMode = "demo" | "live"
+
+/**
+ * A handoff walk (Live mode): celebrate at the desk, carry the folder to the
+ * next office's door (or the reception desk), wait there briefly, walk back.
+ */
+export type Handoff = {
+  /** Sequence number: timers for an old handoff are ignored. */
+  id: number
+  phase: "celebrating" | "out" | "at-door"
+  /** The node the work is carried to. */
+  stop: string
+}
+
+/** Live positions of walkers, read from the canvas when an action is dispatched. */
+export type LiveLocations = Partial<Record<OfficeEmployeeId, LiveLocation>>
+
 export type OfficeState = {
+  /** Demo (simulated statuses) or Live (statuses from the database). */
+  mode: OfficeMode
+  /** The latest Live response (null in Demo, or before the first one). */
+  live: OfficeLiveState | null
+  handoffs: Partial<Record<OfficeEmployeeId, Handoff>>
+  nextHandoffId: number
   selectedId: OfficeEmployeeId | null
   /** Camera view: the whole office or one room. */
   view: ViewMode
@@ -157,6 +194,31 @@ export type OfficeAction =
   | { type: "arrive"; id: OfficeEmployeeId; routeId: number }
   | { type: "setWander"; on: boolean }
   | { type: "ambientTick"; instant?: boolean }
+  | {
+      type: "setMode"
+      mode: OfficeMode
+      from?: LiveLocations
+      instant?: boolean
+    }
+  | {
+      type: "liveUpdate"
+      state: OfficeLiveState
+      from?: LiveLocations
+      /** Reduced motion: positions snap and handoff walks are skipped. */
+      instant?: boolean
+    }
+  | {
+      type: "handoffDepart"
+      id: OfficeEmployeeId
+      handoff: number
+      from?: LiveLocation
+    }
+  | {
+      type: "handoffReturn"
+      id: OfficeEmployeeId
+      handoff: number
+      from?: LiveLocation
+    }
 
 export const MAX_ACTIVITY = 4
 /** Recent entries kept per employee for the status card. */
@@ -164,15 +226,31 @@ export const MAX_RECENT = 4
 /** Ambient ticks an employee stays at a roam stop before moving on. */
 export const BREAK_TICKS = 3
 
+/** Demo mode's simulated starting statuses. */
+const demoStatuses = () =>
+  Object.fromEntries(
+    officeEmployees.map((e) => [e.id, e.initialStatus]),
+  ) as Record<OfficeEmployeeId, EmployeeStatus>
+
+/** Live mode starts with everyone idle until the first response arrives. */
+const idleStatuses = () =>
+  Object.fromEntries(officeEmployees.map((e) => [e.id, "idle"])) as Record<
+    OfficeEmployeeId,
+    EmployeeStatus
+  >
+
 export function createInitialOfficeState(
-  options: { wander?: boolean; seed?: number } = {},
+  options: { wander?: boolean; seed?: number; mode?: OfficeMode } = {},
 ): OfficeState {
+  const mode = options.mode ?? "demo"
   return {
+    mode,
+    live: null,
+    handoffs: {},
+    nextHandoffId: 1,
     selectedId: null,
     view: "office",
-    statuses: Object.fromEntries(
-      officeEmployees.map((e) => [e.id, e.initialStatus]),
-    ) as Record<OfficeEmployeeId, EmployeeStatus>,
+    statuses: mode === "live" ? idleStatuses() : demoStatuses(),
     movement: Object.fromEntries(
       officeEmployees.map((e) => [
         e.id,
@@ -244,10 +322,22 @@ function moveTo(
   /** A specific free spot to prefer (free roam picks which colleague to visit). */
   prefer?: string,
 ): OfficeState {
-  const current = state.movement[id]
   const free = freeSpot(destination, id, state.movement)
   const target = prefer && free && isFree(state, id, prefer) ? prefer : free
   if (!target) return state
+  return walkTo(state, id, destination, target, from, instant)
+}
+
+/** Sends an employee to one exact node (or puts them there when instant). */
+function walkTo(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  destination: DestinationKind,
+  target: string,
+  from?: LiveLocation,
+  instant = false,
+): OfficeState {
+  const current = state.movement[id]
   if (current.kind === "at" && current.node === target) return state
   if (current.kind === "walking" && current.target === target) return state
   const name = getOfficeEmployee(id).name
@@ -309,9 +399,159 @@ function roamOptions(state: OfficeState, id: OfficeEmployeeId) {
   )
 }
 
-/** Statuses that may roam: never working (at desk means busy) or waiting (hand up). */
-const mayRoam = (status: EmployeeStatus) =>
-  status === "idle" || status === "completed"
+/**
+ * Who may roam: never working (at desk means busy) or waiting (hand up).
+ * Live mode is stricter: only idle colleagues with nowhere to be, not in
+ * the middle of a handoff, and not the pipeline while the worker is offline
+ * (decision 3: they idle in their offices).
+ */
+function mayRoam(state: OfficeState, id: OfficeEmployeeId) {
+  const status = state.statuses[id]
+  if (state.mode === "demo") return status === "idle" || status === "completed"
+  if (status !== "idle" || state.handoffs[id] || !state.live) return false
+  if (state.live.employees[id].destination !== "desk") return false
+  return (
+    state.live.worker.online ||
+    !(STAGE_EMPLOYEES as OfficeEmployeeId[]).includes(id)
+  )
+}
+
+/** Logs a status change and applies the one movement rule tied to it. */
+function applyStatus(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  status: EmployeeStatus,
+  message: string | null,
+  from?: LiveLocation,
+  instant?: boolean,
+): OfficeState {
+  const changed = {
+    ...state,
+    statuses: { ...state.statuses, [id]: status },
+  }
+  let next = message
+    ? log(changed, { employeeId: id, kind: "status", status, message })
+    : changed
+  // A working task needs the workstation: walk back first (status is kept).
+  const m = next.movement[id]
+  if (status === "working" && !isAtDesk(m, id) && !isHeadingTo(m, "desk")) {
+    next = dropHandoff(next, id)
+    next = moveTo(next, id, "desk", from, instant)
+  }
+  return next
+}
+
+function dropHandoff(state: OfficeState, id: OfficeEmployeeId): OfficeState {
+  if (!state.handoffs[id]) return state
+  const handoffs = { ...state.handoffs }
+  delete handoffs[id]
+  return { ...state, handoffs }
+}
+
+/** Waiting for the owner: an inbox spot or their own door. */
+const isWaitingSpot = (node: string | null, id: OfficeEmployeeId) =>
+  node !== null &&
+  ((INBOX_SPOTS as readonly string[]).includes(node) || node === doorNode(id))
+
+/** Somewhere only Live mode sends people (waiting spots, handoff stops). */
+const isLiveOnlySpot = (node: string | null, id: OfficeEmployeeId) =>
+  node !== null && (isWaitingSpot(node, id) || HANDOFF_STOPS.includes(node))
+
+export function liveStatusMessage(id: OfficeEmployeeId, entry: LiveEmployee) {
+  const employee = getOfficeEmployee(id)
+  return `${employee.name} is now ${statusMeta[entry.status].label.toLowerCase()}: ${entry.rightNow}`
+}
+
+/**
+ * Decision 2: someone who needs the owner waits at the reception inbox (two
+ * spots), else at their own door; once it's resolved they walk back. People
+ * whose status keeps them at the desk (working, failed, blocked, and the
+ * pipeline while the worker is offline) head back to it.
+ */
+function placeLive(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  entry: LiveEmployee,
+  pinned: boolean,
+  from?: LiveLocation,
+  instant?: boolean,
+): OfficeState {
+  const m = state.movement[id]
+  const claimed = claimedNode(m)
+  const atInbox =
+    claimed !== null && (INBOX_SPOTS as readonly string[]).includes(claimed)
+  const atDoor = claimed === doorNode(id)
+  if (entry.destination === "inbox") {
+    if (atInbox) return state
+    const next = dropHandoff(state, id)
+    if (freeSpot("inbox", id, next.movement))
+      return moveTo(next, id, "inbox", from, instant)
+    return atDoor ? next : moveTo(next, id, "door", from, instant)
+  }
+  if (entry.destination === "door")
+    return atDoor
+      ? state
+      : moveTo(dropHandoff(state, id), id, "door", from, instant)
+  if (atInbox || atDoor) return moveTo(state, id, "desk", from, instant)
+  const stays =
+    entry.status === "working" ||
+    entry.status === "failed" ||
+    entry.status === "waiting" ||
+    pinned
+  if (stays && !isAtDesk(m, id) && !isHeadingTo(m, "desk")) {
+    return moveTo(dropHandoff(state, id), id, "desk", from, instant)
+  }
+  return state
+}
+
+/** Finished work is carried to the next office in pipeline order. */
+function startHandoff(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  entry: LiveEmployee,
+  instant?: boolean,
+): OfficeState {
+  const to = NEXT_STOP[id]
+  if (!to) return state
+  const name = getOfficeEmployee(id).name
+  const toName =
+    to === "inbox" ? "the reception inbox" : getOfficeEmployee(to).name
+  const what =
+    to === "inbox" ? "a video" : (entry.ticket?.reference ?? "new work")
+  // Working colleagues can't leave their desk; under reduced motion there
+  // are no walks. The handoff is still recorded.
+  const stays =
+    instant ||
+    entry.status === "working" ||
+    entry.status === "failed" ||
+    entry.destination !== "desk" ||
+    !!state.handoffs[id]
+  if (stays)
+    return log(state, {
+      employeeId: id,
+      kind: "status",
+      message: `${name} handed ${what} over to ${toName}.`,
+    })
+  return log(
+    {
+      ...state,
+      handoffs: {
+        ...state.handoffs,
+        [id]: {
+          id: state.nextHandoffId,
+          phase: "celebrating",
+          stop: handoffStop(to),
+        },
+      },
+      nextHandoffId: state.nextHandoffId + 1,
+    },
+    {
+      employeeId: id,
+      kind: "status",
+      message: `${name} finished ${what} and is taking it to ${toName}.`,
+    },
+  )
+}
 
 /** Sends someone on a roam: a weighted reason, then a free spot for it. */
 function roam(
@@ -374,34 +614,29 @@ export function officeReducer(
       }
     }
     case "setStatus": {
+      // Live statuses come from the database; simulated actions are Demo only.
+      if (state.mode === "live") return state
       if (state.statuses[action.id] === action.status) return state
-      let next = log(
-        {
-          ...state,
-          statuses: { ...state.statuses, [action.id]: action.status },
-        },
-        {
-          employeeId: action.id,
-          kind: "status",
-          status: action.status,
-          message: statusMessage(action.id, action.status),
-        },
+      return applyStatus(
+        state,
+        action.id,
+        action.status,
+        statusMessage(action.id, action.status),
+        action.from,
+        action.instant,
       )
-      // A working task needs the workstation: walk back first (status is kept).
-      const m = next.movement[action.id]
-      if (
-        action.status === "working" &&
-        !isAtDesk(m, action.id) &&
-        !isHeadingTo(m, "desk")
-      ) {
-        next = moveTo(next, action.id, "desk", action.from, action.instant)
-      }
-      return next
     }
     case "goTo": {
       const status = state.statuses[action.id]
       // Working employees don't leave for breaks (they may always return to the desk).
       if (action.destination !== "desk" && status === "working") return state
+      // Live: only idle colleagues take breaks (their statuses are real).
+      if (
+        state.mode === "live" &&
+        action.destination !== "desk" &&
+        status !== "idle"
+      )
+        return state
       return moveTo(
         state,
         action.id,
@@ -420,7 +655,10 @@ export function officeReducer(
           : m
       if (stopped === m) return state
       return log(
-        { ...state, movement: { ...state.movement, [action.id]: stopped } },
+        {
+          ...dropHandoff(state, action.id),
+          movement: { ...state.movement, [action.id]: stopped },
+        },
         {
           employeeId: action.id,
           kind: "movement",
@@ -437,15 +675,29 @@ export function officeReducer(
         node: m.target,
         since: state.tick,
       }
-      return log(
-        { ...state, movement: { ...state.movement, [action.id]: arrived } },
-        {
-          employeeId: action.id,
-          kind: "movement",
-          activity: activityOf(arrived),
-          message: arrivalMessage(getOfficeEmployee(action.id).name, m.target),
-        },
-      )
+      let next: OfficeState = {
+        ...state,
+        movement: { ...state.movement, [action.id]: arrived },
+      }
+      // A handoff walk reached the next office: wait there, then go back.
+      const h = next.handoffs[action.id]
+      if (h?.phase === "out")
+        next =
+          h.stop === m.target
+            ? {
+                ...next,
+                handoffs: {
+                  ...next.handoffs,
+                  [action.id]: { ...h, phase: "at-door" },
+                },
+              }
+            : dropHandoff(next, action.id)
+      return log(next, {
+        employeeId: action.id,
+        kind: "movement",
+        activity: activityOf(arrived),
+        message: arrivalMessage(getOfficeEmployee(action.id).name, m.target),
+      })
     }
     case "setWander":
       return state.wander === action.on
@@ -472,7 +724,7 @@ export function officeReducer(
         next = { ...next, seed }
         const m = next.movement[done.id]
         const here = m.kind === "at" ? getNode(m.node).spot : undefined
-        if (value < RETURN_CHANCE || !mayRoam(next.statuses[done.id]))
+        if (value < RETURN_CHANCE || !mayRoam(next, done.id))
           return moveTo(next, done.id, "desk", undefined, action.instant)
         const roamed = roam(next, done.id, action.instant, here)
         return roamed.movement[done.id] === m
@@ -483,15 +735,101 @@ export function officeReducer(
       for (let i = 0; i < officeEmployees.length; i++) {
         const index = (state.wanderCursor + i) % officeEmployees.length
         const e = officeEmployees[index]
-        if (
-          mayRoam(next.statuses[e.id]) &&
-          isAtDesk(next.movement[e.id], e.id)
-        ) {
+        if (mayRoam(next, e.id) && isAtDesk(next.movement[e.id], e.id)) {
           next = { ...next, wanderCursor: index + 1 }
           return roam(next, e.id, action.instant)
         }
       }
       return next
+    }
+    case "setMode": {
+      if (state.mode === action.mode) return state
+      let next: OfficeState = {
+        ...state,
+        mode: action.mode,
+        live: null,
+        handoffs: {},
+        statuses: action.mode === "demo" ? demoStatuses() : idleStatuses(),
+      }
+      // Leave Live-only spots; anyone whose new status needs the desk goes back.
+      for (const { id } of officeEmployees) {
+        const m = next.movement[id]
+        const status = next.statuses[id]
+        if (
+          isLiveOnlySpot(claimedNode(m), id) ||
+          (status !== "idle" &&
+            status !== "completed" &&
+            !isAtDesk(m, id) &&
+            !isHeadingTo(m, "desk"))
+        )
+          next = moveTo(next, id, "desk", action.from?.[id], action.instant)
+      }
+      return next
+    }
+    case "liveUpdate": {
+      if (state.mode !== "live") return state
+      const live = action.state
+      // The first response is a baseline: nothing to replay, nothing to log.
+      const baseline = state.live === null
+      const handoffs = new Set(handoffsBetween(state.live, live))
+      let next: OfficeState = { ...state, live }
+      for (const { id } of officeEmployees) {
+        const entry = live.employees[id]
+        const from = action.from?.[id]
+        if (next.statuses[id] !== entry.status)
+          next = applyStatus(
+            next,
+            id,
+            entry.status,
+            baseline ? null : liveStatusMessage(id, entry),
+            from,
+            action.instant,
+          )
+        if (
+          next.handoffs[id] &&
+          (entry.status === "working" || entry.status === "failed")
+        )
+          next = dropHandoff(next, id)
+        const pinned =
+          !live.worker.online &&
+          (STAGE_EMPLOYEES as OfficeEmployeeId[]).includes(id)
+        next = placeLive(next, id, entry, pinned, from, action.instant)
+        if (handoffs.has(id))
+          next = startHandoff(next, id, entry, action.instant)
+      }
+      return next
+    }
+    case "handoffDepart": {
+      const h = state.handoffs[action.id]
+      if (!h || h.id !== action.handoff || h.phase !== "celebrating")
+        return state
+      if (state.statuses[action.id] === "working")
+        return dropHandoff(state, action.id)
+      const moved = walkTo(
+        state,
+        action.id,
+        "handoff",
+        h.stop,
+        action.from,
+        false,
+      )
+      if (moved.movement[action.id] === state.movement[action.id])
+        return dropHandoff(state, action.id)
+      return {
+        ...moved,
+        handoffs: { ...moved.handoffs, [action.id]: { ...h, phase: "out" } },
+      }
+    }
+    case "handoffReturn": {
+      const h = state.handoffs[action.id]
+      if (!h || h.id !== action.handoff || h.phase !== "at-door") return state
+      return moveTo(
+        dropHandoff(state, action.id),
+        action.id,
+        "desk",
+        action.from,
+        false,
+      )
     }
   }
 }

@@ -21,7 +21,18 @@ export const ANCHOR = { x: 14, y: 31 } as const
 export type Dir = "SE" | "SW" | "NE" | "NW"
 
 export type Anim =
-  "idle" | "walk" | "type" | "sit" | "wave" | "celebrate" | "slump" | "sleep"
+  | "idle"
+  | "walk"
+  | "type"
+  | "sit"
+  | "wave"
+  | "celebrate"
+  | "slump"
+  | "sleep"
+  /** Walking with a folder held in both hands (Live handoffs). */
+  | "carry"
+  /** Standing with a coffee mug, sipping (pantry). */
+  | "drink"
 
 /** Frames per animation (sprite frames, not render frames). */
 export const FRAMES: Record<Anim, number> = {
@@ -33,6 +44,8 @@ export const FRAMES: Record<Anim, number> = {
   celebrate: 6,
   slump: 4,
   sleep: 2,
+  carry: 8,
+  drink: 6,
 }
 
 /** Sprite frames per second for each animation. */
@@ -45,6 +58,8 @@ export const FPS: Record<Anim, number> = {
   celebrate: 8,
   slump: 3,
   sleep: 1.5,
+  carry: 10,
+  drink: 3,
 }
 
 export type EyeShape =
@@ -88,6 +103,10 @@ type ArmPose =
   | "wave-b"
   | "lap"
   | "hang"
+  | "hold"
+  | "cup-low"
+  | "cup-mid"
+  | "cup-high"
 
 type Pose = {
   /** Whole-body vertical offset (bob, jump). */
@@ -99,6 +118,8 @@ type Pose = {
   legs: [[number, number], [number, number]]
   arms: { back: ArmPose; front: ArmPose }
   prop: boolean
+  /** Holding the handoff folder in front (carry). */
+  folder?: boolean
 }
 
 const STAND: Pose = {
@@ -119,6 +140,35 @@ export function poseFor(anim: Anim, frame: number): Pose {
     case "idle":
       // Breathing: a one-pixel bob on half the frames.
       return { ...STAND, dy: f >= 2 ? 1 : 0 }
+    case "carry": {
+      // The walk's legs and bob, both hands on a folder held in front.
+      const walk = poseFor("walk", f)
+      return {
+        ...walk,
+        arms: { back: "hold", front: "hold" },
+        prop: false,
+        folder: true,
+      }
+    }
+    case "drink": {
+      // Mug at the chest, up to the mouth for a sip, and back down.
+      const cup = (
+        [
+          "cup-low",
+          "cup-low",
+          "cup-mid",
+          "cup-high",
+          "cup-high",
+          "cup-mid",
+        ] as const
+      )[f]
+      return {
+        ...STAND,
+        dy: f === 1 ? 1 : 0,
+        arms: { back: "down", front: cup },
+        prop: false,
+      }
+    }
     case "walk": {
       // Distance-driven cycle: legs scissor, arms swing opposite, bob on contact.
       const swing = [0, 1, 2, 1, 0, -1, -2, -1][f]
@@ -439,6 +489,30 @@ function drawArm(c: Ctx, side: "back" | "front") {
         set(g, x + 1, ty + y, isHand ? K.skinShade : sleeveShade)
       }
       break
+    case "hold": {
+      // Upper arm down, forearm in toward the folder (hands drawn with it).
+      col(ax, 0, 3, 0)
+      break
+    }
+    case "cup-low":
+      col(ax, 0, 4)
+      if (c.back) drawCup(c)
+      break
+    case "cup-mid":
+      col(ax, -1, 3)
+      if (c.back) drawCup(c)
+      break
+    case "cup-high": {
+      // Elbow out, mug up at the mouth.
+      for (let y = -3; y < 1; y++) {
+        const isHand = y <= -3
+        set(g, ax, ty + y, isHand ? K.skin : sleeve)
+        set(g, ax + 1, ty + y, isHand ? K.skinShade : sleeveShade)
+      }
+      // From behind, the head hides the mug; in front it's drawn over the face.
+      if (c.back) drawCup(c)
+      break
+    }
     case "wave-a":
     case "wave-b": {
       const sway = pose === "wave-a" ? 0 : 1
@@ -450,6 +524,59 @@ function drawArm(c: Ctx, side: "back" | "front") {
       }
       break
     }
+  }
+}
+
+/** The mug in the front (screen-right) hand, for the drink poses. */
+function drawCup(c: Ctx) {
+  const pose = c.pose.arms.front
+  const ax = c.tx + TORSO_W + 1
+  if (pose === "cup-low") cup(c.g, ax, c.ty + 1)
+  else if (pose === "cup-mid") cup(c.g, ax - 1, c.ty - 2)
+  else if (pose === "cup-high") cup(c.g, ax - 3, c.ty - 4)
+}
+
+/** A coffee mug, 3×3 with a handle, its top-left at (x, y). */
+function cup(g: Grid, x: number, y: number) {
+  for (let yy = 0; yy < 3; yy++)
+    for (let xx = 0; xx < 3; xx++)
+      set(g, x + xx, y + yy, yy === 0 ? K.coffee : K.white)
+  set(g, x + 3, y + 1, K.white)
+}
+
+/**
+ * The handoff folder. Toward the viewer (SE) it's held in front of the
+ * body with both hands on it; from behind (NE) only its edges show past
+ * the torso, and the body hides the rest.
+ */
+function drawFolder(c: Ctx) {
+  const { g, tx, ty, back } = c
+  if (back) {
+    for (let y = 2; y <= 5; y++) {
+      set(g, tx - 2, ty + y, K.folder)
+      set(g, tx - 1, ty + y, K.folderShade)
+      set(g, tx + TORSO_W, ty + y, K.folder)
+      set(g, tx + TORSO_W + 1, ty + y, K.folderShade)
+    }
+    return
+  }
+  const x0 = tx - 1
+  const y0 = ty + 2
+  for (let y = 0; y < 5; y++)
+    for (let x = 0; x < TORSO_W + 2; x++)
+      set(
+        g,
+        x0 + x,
+        y0 + y,
+        y === 4 || x === TORSO_W + 1 ? K.folderShade : K.folder,
+      )
+  // The tab, and a sheet of paper peeking out of the top.
+  for (let x = 1; x <= 3; x++) set(g, x0 + x, y0 - 1, K.folder)
+  for (let x = 5; x <= 9; x++) set(g, x0 + x, y0 - 1, K.white)
+  // Hands on both sides.
+  for (const x of [x0 - 1, x0 + TORSO_W + 2]) {
+    set(g, x, y0 + 1, K.skin)
+    set(g, x, y0 + 2, K.skinShade)
   }
 }
 
@@ -750,15 +877,18 @@ export function characterFrame(
     ty,
   }
   drawBackExtras(c)
+  if (pose.folder && back) drawFolder(c)
   if (back) drawArm(c, "front")
   else drawArm(c, "back")
   drawLegs(c)
   drawTorso(c)
   if (back) drawArm(c, "back")
   else drawArm(c, "front")
+  if (pose.folder && !back) drawFolder(c)
   drawHead(c)
   drawHair(c)
   drawProp(c)
+  if (!back) drawCup(c)
   outline(body, K.outline)
   if (!back) drawFace(c, face)
   drawFrontDetails(c)

@@ -373,6 +373,29 @@ export async function recordDecision(
   })
 }
 
+/**
+ * Every video in the inbox with its latest review and decision (one row per
+ * Pixel deliverable). Shared by the inbox list and the office's pending
+ * count, so the two can never disagree about what "pending" means.
+ */
+const INBOX_ROWS = `SELECT d.id, d.ticket_id, t.number AS ticket_number,
+         s.data->'product'->>'name' AS product_name, s.data->'ticket'->>'platform' AS platform,
+         d.deliverable_version, d.script_version, r.review_version, r.verdict,
+         coalesce(a.kind, 'pending') AS decision, a.review_id = r.id AS same_review,
+         (t.status = 'archived' OR EXISTS (SELECT 1 FROM pixel_deliverables n
+           WHERE n.product_id=d.product_id AND n.deliverable_version>d.deliverable_version)) AS historical,
+         greatest(d.created_at,r.completed_at,a.created_at) AS updated_at, d.created_at
+       FROM pixel_deliverables d JOIN affiliate_tickets t ON t.id=d.ticket_id
+       JOIN pixel_render_jobs j ON j.id=d.render_job_id JOIN run_product_snapshots s ON s.id=j.snapshot_id
+       LEFT JOIN LATERAL (SELECT id, review_version, verdict, completed_at FROM vera_reviews
+         WHERE deliverable_id=d.id ORDER BY review_version DESC LIMIT 1) r ON true
+       LEFT JOIN LATERAL (SELECT kind, review_id, created_at FROM approval_decisions head
+         WHERE head.deliverable_id=d.id AND NOT EXISTS (SELECT 1 FROM approval_decisions next
+           WHERE next.deliverable_id=d.id AND next.previous_id=head.id)) a ON true`
+
+/** The inbox's "pending" filter: current videos with no decision for their latest review. */
+const PENDING = `NOT historical AND (decision='pending' OR (decision='approved' AND NOT same_review))`
+
 export async function listApprovals(
   db: Queryable,
   filters: {
@@ -385,30 +408,19 @@ export async function listApprovals(
   const rows = (
     await db.query(
       `WITH inbox AS (
-       SELECT d.id, d.ticket_id, t.number AS ticket_number,
-         s.data->'product'->>'name' AS product_name, s.data->'ticket'->>'platform' AS platform,
-         d.deliverable_version, d.script_version, r.review_version, r.verdict,
-         coalesce(a.kind, 'pending') AS decision, a.review_id = r.id AS same_review,
-         (t.status = 'archived' OR EXISTS (SELECT 1 FROM pixel_deliverables n
-           WHERE n.product_id=d.product_id AND n.deliverable_version>d.deliverable_version)) AS historical,
-         greatest(d.created_at,r.completed_at,a.created_at) AS updated_at
-       FROM pixel_deliverables d JOIN affiliate_tickets t ON t.id=d.ticket_id
-       JOIN pixel_render_jobs j ON j.id=d.render_job_id JOIN run_product_snapshots s ON s.id=j.snapshot_id
-       LEFT JOIN LATERAL (SELECT id, review_version, verdict, completed_at FROM vera_reviews
-         WHERE deliverable_id=d.id ORDER BY review_version DESC LIMIT 1) r ON true
-       LEFT JOIN LATERAL (SELECT kind, review_id, created_at FROM approval_decisions head
-         WHERE head.deliverable_id=d.id AND NOT EXISTS (SELECT 1 FROM approval_decisions next
-           WHERE next.deliverable_id=d.id AND next.previous_id=head.id)) a ON true
+       ${INBOX_ROWS}
        WHERE ($2='' OR s.data->'ticket'->>'platform'=$2)
          AND ($3='' OR strpos(lower('AFT-' || lpad(t.number::text,greatest(4,length(t.number::text)),'0') || ' ' ||
            t.number::text || ' ' || t.title || ' ' ||
            (s.data->'product'->>'name')),lower($3))>0)
      )
-     SELECT * FROM inbox WHERE $1='' OR
+     SELECT id, ticket_id, ticket_number, product_name, platform, deliverable_version,
+       script_version, review_version, verdict, decision, same_review, historical, updated_at
+     FROM inbox WHERE $1='' OR
        CASE $1 WHEN 'historical' THEN historical
          WHEN 'needs_owner_input' THEN verdict='needs_owner_input'
          WHEN 'failed' THEN verdict='failed'
-         WHEN 'pending' THEN NOT historical AND (decision='pending' OR (decision='approved' AND NOT same_review))
+         WHEN 'pending' THEN ${PENDING}
          ELSE decision=$1 END
      ORDER BY updated_at DESC,id DESC LIMIT 21 OFFSET $4`,
       [filters.status, filters.platform, filters.search, filters.offset],
@@ -431,6 +443,34 @@ export async function listApprovals(
       updated_at: string
     }[],
     hasMore: rows.length > 20,
+  }
+}
+
+/**
+ * How many videos are pending in the inbox (the same rule as the "pending"
+ * filter above), and the newest one. Read-only; used by the office.
+ */
+export async function pendingApprovals(db: Queryable) {
+  const row = (
+    await db.query(
+      `WITH inbox AS (${INBOX_ROWS})
+       SELECT count(*)::int AS pending,
+         (array_agg(id ORDER BY created_at DESC, id DESC))[1] AS newest_id,
+         max(created_at) AS newest_at
+       FROM inbox WHERE ${PENDING}`,
+    )
+  ).rows[0] as
+    | { pending: number; newest_id: string | null; newest_at: Date | null }
+    | undefined
+  return {
+    pending: row?.pending ?? 0,
+    newest:
+      row?.newest_id && row.newest_at
+        ? {
+            id: row.newest_id,
+            createdAt: new Date(row.newest_at).toISOString(),
+          }
+        : null,
   }
 }
 

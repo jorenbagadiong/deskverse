@@ -7,9 +7,9 @@ an employee to see what they're doing.
 
 DV-002C Phase 1 replaced the DV-002 three.js office (two stories, then one
 floor in DV-002B) with this one and kept every office function except camera
-rotation (see §12). Phase 1 runs in **Demo mode**: statuses are simulated and
-labelled as such. Phase 2 adds a read-only **Live mode** from the local
-database (§11).
+rotation (see §12). Phase 1 built **Demo mode** (simulated statuses, labelled
+as such). Phase 2 added the read-only **Live mode** (§11): the default when
+the local database is reachable, showing what the team is really doing.
 
 Stack: Next.js App Router, React 19 and the **Canvas 2D API**. There is no
 game engine, WebGL, image file, sprite sheet or downloaded asset: every pixel
@@ -58,8 +58,14 @@ broadcast console), Ledger (chart wall, filing cabinet, beanbag).
 - **Floors:** warm beige hallway tiles; each private office tinted from its
   owner's identity color; carpet in the meeting room; light tiles in the
   pantry; wood in the lounge.
-- **Name plaques** ("SCOUT · RESEARCH") hang above each door, drawn in the
-  canvas with a 3×5 pixel font, and are also listed in the DOM.
+- **Name plaques** ("SCOUT · RESEARCH") hang on the back wall of each room
+  (the north or west wall, the far side in this view), drawn in the canvas
+  with a 3×5 pixel font, and are also listed in the DOM. Each sits at the
+  point nearest its wall's middle where no nameplate of anyone at a desk,
+  seat or spot can reach it (Tempo's lies on the floor just inside its back
+  wall, the only clear place); a plaque a walker's nameplate passes over is
+  hidden for that frame. Overlapping nameplates are nudged apart vertically,
+  and the selected or hovered one is drawn on top (`src/lib/office-labels.ts`).
 
 Rooms, bounds and doors live in `src/config/office.ts` (`ROOMS`,
 `privateRoomBounds`, `roomAt`). The **furniture layout** lives in one list,
@@ -72,7 +78,10 @@ read, so paths and drawings can never drift apart.
 src/app/office/page.tsx                 Server Component: heading + <OfficeExperience>
 src/components/office/
   office-experience.tsx                 Client root: reducer, live store, layout, fullscreen,
-                                        Office / Floor plan views, card, free-roam timer
+                                        Office / Floor plan views, Live / Demo toggle, card,
+                                        free-roam and handoff timers, banners, announcements
+  use-office-live.ts                    Live mode's poll (visible-only, no-store, fallback)
+  mode-tag.tsx                          "Simulated" or "Live · updated hh:mm:ss"
   canvas/office-canvas.tsx              Lazy chunk: canvas host, pointer input, nameplates,
                                         tooltip, card positioning
   canvas/renderer.ts                    The Canvas 2D renderer (on-demand frames)
@@ -81,11 +90,14 @@ src/components/office/
   room-switcher.tsx, camera-controls.tsx, employee-list.tsx, employee-details.tsx,
   activity-feed.tsx, office-map.tsx (floor plan), scene-error-boundary.tsx
 src/config/office.ts                    Employees, looks, plaques, tasks; rooms and doors
+src/app/api/office/state/route.ts       GET /api/office/state (Live mode, read-only)
+src/server/office/state.ts              The endpoint's bounded, read-only queries
 src/lib/
   office-layout.ts                      Furniture placements (shared by navigation and art)
   office-navigation.ts                  Waypoint graph, walls, obstacles, routes – tested
   office-movement.ts                    Movement states, activities, labels, options – tested
-  office-simulation.ts                  The reducer (Demo mode) – tested
+  office-simulation.ts                  The reducer (both modes, live updates, handoffs) – tested
+  office-live-state.ts                  Live mode: rows → office mapping, handoff and poll rules – tested
   office-roam.ts                        Free roam: weighted reasons, seeded random – tested
   office-motion.ts                      Walk stepping and animation choice – tested
   office-status-card.ts                 Card / tooltip / panel view-model – tested
@@ -94,6 +106,7 @@ src/lib/
   office-art/                           iso.ts, camera.ts, palette.ts, painter.ts, font.ts,
                                         scene.ts (floor, furniture, walls, plaques),
                                         dynamic.ts (monitors, bubbles, ring, badge)
+  office-labels.ts                      Nameplate layout and plaque hiding – tested
 ```
 
 Data flows one way: `OfficeExperience` owns all state; the canvas and panels
@@ -133,7 +146,9 @@ taken". Interrupted walks resume from the live position.
 
 ## 4. Free roam
 
-The DV-002B ambient-wandering toggle became **Free roam** (on by default).
+The DV-002B ambient-wandering toggle became **Free roam** (on by default;
+**off by default under reduced motion**, in both modes, until the owner flips
+the switch).
 Every 4 seconds, one employee is considered:
 
 1. Someone who has stayed at a roam stop for 3 ticks moves on: back to their
@@ -144,7 +159,10 @@ Every 4 seconds, one employee is considered:
    with no free spot are skipped.
 
 Working employees never roam, so **at the desk means busy**; waiting employees
-stay put with their hand up. Randomness comes from a seeded generator
+stay put with their hand up. In Live mode only **idle** colleagues roam (not
+completed ones, who are busy handing work over), never someone with somewhere
+to be (the inbox, their door, a handoff), and Scout, Quill, Pixel and Vera
+stay in their offices while the worker is offline. Randomness comes from a seeded generator
 (mulberry32) whose state lives in the reducer, so a seed always replays the
 same day (tested).
 
@@ -164,21 +182,33 @@ from indexed pixel layers; there are no image files.
   tablet). Tests require seven different outlines.
 - Directions: SE and NE are drawn; SW and NW are mirrors.
 - Animations: idle (4 frames), walk (8), sit and type (4), sit (2), wave (6),
-  celebrate (6), slump (4), sleep (2). Carry and drink coffee come in Phase 2.
+  celebrate (6), slump (4), sleep (2), and from Phase 2 **carry** (8: the
+  walk's legs with both hands on a manila folder; from behind only its edges
+  show) and **drink coffee** (6: the mug at the chest, up to the mouth and
+  down; in front views it's drawn over the face). Both are authored for SE
+  and NE and mirrored for SW and NW, like the rest.
 - Faces follow the DV-002 expression rules: a resting personality, happy for
   completed, sad for failed, an "o" mouth while waiting, focused while
-  working, closed eyes asleep.
+  working, closed eyes asleep, and (Live) **worried** eyes when the owner is
+  needed.
 - The renderer composites each (employee, direction, animation, frame, face)
   once into a cached canvas.
 
-| Status         | Pose                      | Bubble    | Monitor light  |
-| -------------- | ------------------------- | --------- | -------------- |
-| Working        | Sits and types            | "•••"     | Identity color |
-| Waiting        | Faces the viewer, waves   | Hourglass | Amber          |
-| Completed      | Celebrates 3 s, then sits | Check     | Green          |
-| Failed         | Slumps                    | "!"       | Red, pulsing   |
-| Idle           | Sits, or roams            | none      | Off            |
-| Resting (sofa) | Sleeps                    | "Z"       | –              |
+| Status           | Pose                      | Bubble    | Monitor light  |
+| ---------------- | ------------------------- | --------- | -------------- |
+| Working          | Sits and types            | "•••"     | Identity color |
+| Waiting          | Faces the viewer, waves   | Hourglass | Amber          |
+| Completed        | Celebrates 3 s, then sits | Check     | Green          |
+| Failed           | Slumps                    | "!"       | Red, pulsing   |
+| Idle             | Sits, or roams            | none      | Off            |
+| Resting (sofa)   | Sleeps                    | "Z"       | –              |
+| Pantry           | Drinks coffee             | none      | –              |
+| Needs you (Live) | Waves, worried face       | "!" amber | Amber          |
+| Handoff (Live)   | Carries a folder out      | none      | –              |
+
+Under reduced motion the celebration is skipped (the completed employee just
+sits with a happy face and a check bubble) and nobody walks, so carry never
+plays.
 
 ## 6. Renderer
 
@@ -189,7 +219,8 @@ React owns state and panels; the canvas only draws.
   height (`office-art/iso.ts`).
 - **Static layer:** the floor and every piece of furniture, wall and plaque
   are drawn **once** at 1× into an offscreen layer, rebuilt only when the
-  theme changes. Zoom only rescales it.
+  theme changes. Zoom only rescales it. Plaques are cached the same way but
+  drawn per frame in depth order, so one can hide under a passing nameplate.
 - **Each frame:** the static layer, then characters, desk monitors, the
   selection ring and the inbox badge, **sorted by depth** (x + z). Furniture
   in front of a character is repainted only inside that character's silhouette
@@ -215,7 +246,8 @@ React owns state and panels; the canvas only draws.
 
 - **Entire office** fits the floor at the largest whole zoom that fits (at
   least 1×; on narrow screens you pan). Room views frame one room.
-- **Drag** to pan, **wheel or pinch** to zoom one whole step at a time,
+- **Drag** to pan, **pinch or Ctrl/Cmd + wheel** to zoom one whole step at a
+  time (a plain wheel scrolls the page, so the office never traps scrolling),
   keeping the point under the pointer still. Zoom in, Zoom out and Reset view
   buttons do the same; Reset is exact.
 - **Selection** centers the employee one zoom step closer and **follows them
@@ -241,7 +273,10 @@ React owns state and panels; the canvas only draws.
   shows the simulated task copy from `config/office.ts`.
 - The **team list**, detail panel (status, task, location, movement buttons,
   simulated actions, "Set state directly") and activity feed (max 4) are
-  unchanged.
+  unchanged in Demo mode. In Live mode the simulated actions and "Set state
+  directly" are hidden behind the note "Live: statuses come from your
+  tickets.", and the "Simulated" tags become a "Live" tag with the time of the
+  last update.
 - **Room switcher:** Entire office, Operations (the hallway ring), Pantry,
   Lounge, Meeting Room, Reception and each private office (portrait buttons).
   Shared rooms show text from `lg` up; the strip scrolls sideways on phones.
@@ -283,18 +318,155 @@ AMD Radeon R9 M390), viewport 1440×900.
 The sprite compositor (about 16 KB gzip) also ships with the pixel portraits
 used in the team list, floor plan and brand page.
 
+### Phase 2 (Live mode)
+
+Measured on 2026-12-05 in WSL2 (Ubuntu 24.04, PostgreSQL 16.15), production
+build, Playwright's headless Chromium (no GPU), 1280×900.
+
+| Metric                                    | Live mode                                                                              |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/office/state`, route in-process | p50 **5.9 ms**, p95 **7.7 ms** (200 calls, seeded database, `yarn test:db`)            |
+| Same, over HTTP from the browser context  | p50 **12.7 ms**, p95 **14.7 ms** (100 calls, E2E scratch database with all suite data) |
+| Poll payload                              | **2.0–2.8 KB** of JSON every ≈5 s while visible (none while hidden)                    |
+| Statements per poll                       | ≈10, one READ ONLY transaction                                                         |
+| Frame rate during a handoff walk          | **59.9 fps** median (16.7 ms), p95 33 ms                                               |
+| Idle with reduced motion, across polls    | **0 frames** (an unchanged poll doesn't touch the canvas)                              |
+
 ## 11. Modes
 
-- **Demo** (Phase 1, current): today's simulated statuses, actions and "Set
-  state directly", with "Simulated" tags.
-- **Live** (Phase 2, planned): statuses from the local database through a
-  read-only, local-only `GET /api/office/state`, polled about every 5 s while
-  the page is visible. It handles a stopped PostgreSQL, missing Relay tables
-  (migration 0009) and an offline worker. Handoff walks carry folders to the
-  next office in pipeline order, employees who need the owner wait at the
-  reception inbox, and a "Worker offline" banner appears when the worker
-  hasn't been seen for a while. The status card and view-model already have
-  the ticket, progress and "needs you" fields for it.
+The office has two modes, switched with the **Live / Demo** toggle above the
+canvas (the switch is announced in the detail panel's polite live region).
+
+- **Demo** (Phase 1): simulated statuses, the simulated actions and "Set state
+  directly", "Simulated" tags. Exactly as Phase 1 built it.
+  `/office?mode=demo` opens straight in Demo without contacting the database.
+- **Live** (Phase 2, the default): what the team is really doing, read from
+  the local PostgreSQL database. Still a simulator to watch: **the office
+  never writes anything**, and approving stays on the Approval Inbox.
+
+If the database isn't reachable the office opens in Demo with one line saying
+why ("Database not running: showing demo", "Database not configured: showing
+demo").
+
+### Data flow
+
+```
+PostgreSQL ──(one READ ONLY transaction)──► src/server/office/state.ts   rows
+            ──► src/lib/office-live-state.ts buildOfficeLiveState()        pure mapping
+            ──► GET /api/office/state (local-only, no-store JSON)
+            ──► use-office-live.ts (poll ≈ 5 s, visible tab only)
+            ──► officeReducer({ type: "liveUpdate" })                      same state as Demo
+            ──► card · tooltip · detail panel · team list · floor plan · activity feed · canvas
+```
+
+There is no parallel state: the live response is stored in the reducer
+(`state.live`), statuses go into the same `statuses` record Demo uses, and the
+status-card view-model (`office-status-card.ts`) reads the live entry for the
+"Right now" line, ticket, progress, "needs you", recent events and links. So
+the card, tooltip, panel, team list, floor plan and feed always agree.
+
+### The endpoint: `GET /api/office/state`
+
+- Guarded and mapped like every Deskverse route (`handle()` in
+  `src/server/tickets/http.ts`: the local-only checks of
+  `src/server/http/local-api.ts`, then the shared error mapping). A stopped or
+  unconfigured database returns the existing 503 shape
+  (`database-unavailable` / `database-unconfigured`), which the client treats
+  as "use Demo".
+- **Read-only by construction:** every statement runs in one
+  `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` transaction (a consistent
+  snapshot in which PostgreSQL refuses any write) and is a `SELECT` / `WITH`.
+  No INSERT, UPDATE, DELETE or DDL, and no migration.
+- **Partial schemas degrade per employee:** `to_regclass()` checks every table
+  first, so a database at migration 0009 (no Relay tables), an empty one or
+  one with no Deskverse tables at all never throws.
+- **Bounded:** about ten statements whatever the data: the clock, the table
+  check, the worker heartbeat (`campaignWorkerAvailable()`), one `DISTINCT ON`
+  pass for the most relevant task of each pipeline stage (with indexed
+  per-run counts), the newest completion per stage, recent events (at most
+  four per source per ticket, `LIMIT`ed laterals), the approval inbox's pending
+  count, and one aggregate each for Tempo and Relay. Never one query per
+  employee.
+
+Response:
+
+```ts
+{
+  generatedAt: string // the database's now()
+  worker: {
+    online: boolean
+  }
+  inbox: {
+    pending: number
+  } // the Approval Inbox's "pending" rule
+  employees: Record<
+    EmployeeId,
+    {
+      status
+      rightNow
+      ticket
+      progress
+      needsYou
+      recent
+      links // StatusCardModel fields
+      destination: "desk" | "inbox" | "door"
+      eventKey: string // "<ISO time>|<id>" of the newest handoff-worthy event
+    }
+  >
+}
+```
+
+### Mapping (`src/lib/office-live-state.ts`, unit-tested)
+
+| Employee                  | Source                                                                                                                                                                             | Rules                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scout, Quill, Pixel, Vera | The most relevant `worker_tasks` row of their stage (`scout.research`, `quill.script`, `pixel.render`, `vera.review`): running first, then needs_input or blocked, then the newest | `running` → working ("Researching AFT-0007 · …"). `queued`, `waiting_dependencies`, `retry_wait` → idle, "Next up: …". `needs_input` → waiting, needs you (the task's message or a plain fallback), to the inbox. `blocked` → waiting, needs you (the reason), stays at the desk, unless a needs_input task in the same run and product blocks it (an owner action): then to the inbox. `failed` → failed, unless a newer task for the same stage and ticket superseded it. `completed` → completed for 3 minutes, then idle. `cancelled` → idle. Progress = that stage's tasks done in the same run, when there's more than one. Recent: `run_events`, `task_attempts` and `ticket_events` for that ticket, newest four |
+| Vera, also                | The Approval Inbox's pending rule (shared SQL with `listApprovals`)                                                                                                                | Videos pending and Vera not busy: "N videos waiting for your approval", linking to `/approvals`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Tempo                     | `tempo_schedules`, `tempo_settings`                                                                                                                                                | Active schedules and the next time, in the owner's time zone as `/schedule` shows it. Working for 3 minutes after a schedule is created or changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Relay                     | `relay_publications`, only if `to_regclass` finds it                                                                                                                               | Counts by state. Any needing attention → waiting, needs you, to the inbox. Without the table: idle, "Publishing isn't set up on this database yet"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Ledger                    | none                                                                                                                                                                               | Idle, "Off duty: analytics arrive in DV-008A", no links                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+- **Worker offline** uses the app's own rule, `campaignWorkerAvailable()`
+  (a campaign-capable worker seen within 15 s), so the office and the campaign
+  launch button never disagree. Then Scout, Quill, Pixel and Vera are idle at
+  their desks ("Worker offline: …") and a banner says so, with the
+  `yarn worker:start` hint. Below 640 px the banner is a one-line "Worker
+  offline" pill that expands on tap, so it doesn't cover the office.
+- **Inbox capacity:** two spots (`INBOX_SPOTS`). In pipeline order the first
+  two who need the owner get them; anyone else waits at their own office door.
+
+### Behaviour in the office
+
+- **Working:** sits and types ("•••").
+- **Completed:** celebrates (3 s), then a **handoff walk**: carries a folder
+  to the next office in pipeline order (Scout → Quill → Pixel → Vera →
+  reception desk → Tempo → Relay → Ledger), stands at the door for 1.5 s and
+  walks back. Handoffs are detected by an **event key** growing between two
+  polls (the newest completion per stage; for Vera also the newest pending
+  video, for Tempo the newest schedule, for Relay the newest publication),
+  never by time. The first response after a load is only a baseline, so a
+  reload never replays old handoffs. Working colleagues never leave their desk
+  for a handoff; it's still recorded in the activity feed.
+- **Needs you:** walks to the inbox (or waits at the door), worried face, "!"
+  bubble; walks back once it's resolved. **Blocked:** "!" at the desk.
+- **Failed:** slumps at the desk, red monitor, "!" bubble.
+- **Idle:** free roam as in Demo; coffee at the pantry is the drink animation.
+- **Movement buttons** still work for idle employees (cosmetic); everyone
+  else's breaks are disabled with a reason.
+- **Reduced motion:** no walks (positions snap), no carry or celebration;
+  status still reads through pose, face, bubble and badge.
+- **Announcements:** real status changes add an activity-feed entry and one
+  polite announcement; the first snapshot and unchanged polls announce
+  nothing.
+
+### The client poll
+
+`use-office-live.ts` polls about every 5 s with `cache: "no-store"`, only
+while Live is on and the tab is visible (hiding the tab aborts the request in
+flight; showing it polls at once). A 503 from the endpoint means "use Demo" at
+once; any other failure falls back after three in a row ("Lost contact with
+the live office: showing demo"). It never writes to the console (a browser
+may still log the 503 response itself, once).
 
 ## 12. What changed from the 3D office
 
@@ -324,6 +496,29 @@ tests (`three-console`, 3D camera and character tests), and the `three`,
   and whole-number zoom, office art, navigation (clearance, doors,
   reachability, capacities), reducer and movement, free roam (seeded), walk
   stepping and animation choice, and the status-card view-model.
+- **Unit (Phase 2):** the live mapping with fixtures for every task status,
+  Relay table absent and present, an empty database, worker online and
+  offline, inbox counts and overflow to the door, handoff detection by event
+  key (no replay on reload), the poll's fallback rules, the reduced-motion
+  free-roam default, the reducer's live actions (`tests/office-live-state.test.ts`,
+  `tests/office-live-reducer.test.ts`), and the carry and drink frames
+  (golden fingerprints, mirroring, folder and mug pixels).
+- **Database (`yarn test:db`, `tests/db/office.db.test.ts`):** the route
+  against seeded runs (running, needs_input, blocked, failed, completed) and a
+  real video pending approval, a database at migration 0009, an empty
+  database, a stopped server, and proof that the endpoint never writes (only
+  SELECT statements; it works on sessions with
+  `default_transaction_read_only=on`; row counts unchanged).
+- **E2E with the database (`E2E_DATABASE=1`, `e2e/tickets-office.spec.ts`):**
+  Live by default, statuses, card and tooltip matching seeded rows, a status
+  change between polls (activity entry and handoff walk), needs-you at the
+  inbox, the worker-offline banner, a database outage falling back to Demo,
+  the Demo toggle, 375 and 768 px, timing, no console errors, no request
+  leaving 127.0.0.1.
+- **E2E without the database (`e2e/office-live.spec.ts`):** Demo with the
+  explanation, three failed polls → Demo, `?mode=demo`, the reduced-motion
+  free-roam default, and 0 frames across polls while idle in Live mode. The
+  Phase 1 office specs open `/office?mode=demo` (assertions unchanged).
 - **E2E** (desktop, 375, 360 and 768 px, and a no-WebGL, no-GPU profile):
   selection by click and keyboard, tooltip and card (open, follow, close),
   every movement button and its disabled reasons, free roam, every room view,
