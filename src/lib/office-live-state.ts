@@ -120,7 +120,20 @@ export type LiveRows = {
       exported: number
       simulated: number
       needs_attention: number
+      /** Retracted packages (migration 0011), counted apart. */
+      retracted: number
     }
+    /**
+     * Open packages (prepared or exported) with a failed simulation attempt
+     * in the log; the owner can retry from Relay. 0 before migration 0011.
+     */
+    failedAttempts?: number
+    /**
+     * Prepared, exported and simulated packages whose files are missing
+     * (for example after a restore): they need rebuilding. Unknown (absent)
+     * when the data folder wasn't checked.
+     */
+    missingFiles?: number
     newest: { id: string; createdAt: string } | null
   } | null
 }
@@ -432,18 +445,28 @@ function relay(rows: LiveRows): LiveEmployee {
   const r = rows.relay
   if (!rows.tables.relay || !r)
     return idle("relay", "Publishing isn't set up on this database yet")
-  const { prepared, exported, simulated, needs_attention } = r.counts
-  const total = prepared + exported + simulated + needs_attention
+  const { prepared, exported, simulated, needs_attention, retracted } = r.counts
+  const total = prepared + exported + simulated + needs_attention + retracted
+  const failed = r.failedAttempts ?? 0
+  const missing = r.missingFiles ?? 0
   const parts = [
     prepared && `${prepared} prepared`,
     exported && `${exported} exported`,
     simulated && `${simulated} simulated`,
+    retracted && `${retracted} retracted`,
     needs_attention && `${needs_attention} need attention`,
   ].filter(Boolean)
+  const notes = [
+    failed > 0 && "simulated posting failed",
+    missing > 0 &&
+      `${plural(missing, "package")} ${missing === 1 ? "needs" : "need"} rebuilding`,
+  ].filter(Boolean)
+  const summary =
+    total === 0 ? "No publications yet" : `Publications: ${parts.join(", ")}`
   const entry: LiveEmployee = {
     ...idle(
       "relay",
-      total === 0 ? "No publications yet" : `Publications: ${parts.join(", ")}`,
+      notes.length ? `${summary} · ${notes.join(" · ")}` : summary,
     ),
     eventKey: r.newest ? key(r.newest.createdAt, r.newest.id) : "",
   }
@@ -452,6 +475,16 @@ function relay(rows: LiveRows): LiveEmployee {
       ...entry,
       status: "waiting",
       needsYou: `${plural(needs_attention, "publication")} ${needs_attention === 1 ? "needs" : "need"} your attention on the Relay page.`,
+      destination: "inbox",
+      waitingFor: "you",
+    }
+  // A failed simulation attempt since the package was prepared: the owner
+  // can retry it from Relay.
+  if (failed > 0)
+    return {
+      ...entry,
+      status: "waiting",
+      needsYou: "Simulated posting failed: retry from Relay",
       destination: "inbox",
       waitingFor: "you",
     }

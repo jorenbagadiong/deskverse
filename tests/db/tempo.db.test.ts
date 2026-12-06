@@ -256,6 +256,7 @@ describe("Tempo scheduling foundation (real PostgreSQL)", () => {
     expect(migrationEvidence.applied).toEqual([
       "0009_tempo_scheduling",
       "0010_relay_publications",
+      "0011_relay_history_recovery",
     ])
     const before = migrationEvidence.before as Record<string, string>
     const after = migrationEvidence.after as Record<string, string>
@@ -1217,7 +1218,7 @@ describe("Tempo scheduling foundation (real PostgreSQL)", () => {
       })
       expect(backup.manifest.formatVersion).toBe(3)
       expect(backup.manifest.database.migrations.current).toBe(
-        "0010_relay_publications",
+        "0011_relay_history_recovery",
       )
       expect(backup.manifest.database.tables.tempo_schedules).toBeGreaterThan(0)
       expect(

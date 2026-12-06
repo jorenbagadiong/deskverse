@@ -758,7 +758,7 @@ Rendering, uploads and downloads followed in DV-003B (above).
 
 The plan from here is the Affiliate Ticket workflow in
 [docs/ROADMAP.md](docs/ROADMAP.md). DV-005C through DV-007A are complete. **DV-007B: Relay
-publishing** is in progress (DV-007B1, a mock-first foundation, awaits review).
+publishing** is in progress (DV-007B1–B3, mock-first, are built; real accounts remain deferred).
 Earlier ideas:
 
 - **Remaining AI team.** Quill, Vera, Relay and Ledger join the office using
@@ -812,7 +812,7 @@ cancellation, reconfirmation and bulk scheduling. Scheduled never means
 Published: a due video is Due — Awaiting Relay.
 See [Tempo scheduling](docs/tempo-scheduling.md).
 
-### Relay publishing (DV-007B1–B2, mock-first)
+### Relay publishing (DV-007B1–B3, mock-first)
 
 `/relay` prepares verified export packages (exact approved MP4, an
 owner-reviewed post text with an affiliate disclosure, a manifest pinning
@@ -822,4 +822,16 @@ ACCOUNT — NOT CONNECTED**; nothing is ever published, and a simulation is
 labelled **SIMULATED — NOT ACTUALLY PUBLISHED**. Writes run only in the
 isolated demo (`yarn build && yarn relay:demo`, a scratch database and
 temporary media on 127.0.0.1:3220); on your normal server Relay is
-read-only. See [Relay publishing](docs/relay-publishing.md).
+read-only. DV-007B3 adds recovery and history: failed simulated attempts
+are logged (the package stays exported and can be retried); the owner can
+**retract** a package with a reason and confirmation (final; a retracted
+simulation reads **SIMULATED POST RETRACTED — NOTHING WAS EVER PUBLISHED**);
+missing package files (for example after restoring a backup) are rebuilt
+byte for byte or not at all, from the **Rebuild package** button or `yarn
+relay:rebuild` (dry run by default, `--apply` to rebuild; `yarn
+db:backup:verify` reports how many packages are rebuildable); and
+`/relay/history` lists every package with filters, search and a merged
+timeline. Your own database is still at migration 0009; the runbook for
+migrating it to 0010 and 0011 is in
+[Database architecture](docs/database-architecture.md#migrating-your-database-to-0010-and-0011)
+and has not been run. See [Relay publishing](docs/relay-publishing.md).

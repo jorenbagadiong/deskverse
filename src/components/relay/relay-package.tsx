@@ -3,17 +3,25 @@
 import { useEffect, useId, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import type { TimelineItem } from "@/lib/relay/history"
 import type {
   ChannelAccount,
   PostTextRecord,
   PublicationEvent,
   PublicationRecord,
 } from "@/lib/relay/types"
-import { ATTENTION_LABEL, PUBLICATION_STATUS_LABEL } from "@/lib/relay/types"
+import {
+  ATTENTION_LABEL,
+  RETRACTED_LABEL,
+  RETRACTED_SIMULATED_LABEL,
+  statusLabel,
+} from "@/lib/relay/types"
 import { PLATFORM_LABEL } from "@/lib/tickets/types"
 import { errorText, formatInZone, RequestIds } from "@/lib/tempo/ui"
 
 import { api, ErrorNote, useQuery } from "../schedule/shared"
+import { relayTime, useOwnerTimeZone } from "./owner-time"
+import { RetractDialog } from "./relay-retract-dialog"
 import { SimulateDialog, type Readiness } from "./relay-simulate-dialog"
 import { DemoBadge, StatusBadge } from "./relay-workspace"
 
@@ -26,13 +34,21 @@ interface Detail {
   integrity: { ok: boolean; problems: string[] }
   files: { name: string; bytes: number; sha256: string }[]
   history: PublicationEvent[]
+  timeline: TimelineItem[]
+  filesState: "intact" | "missing" | "damaged"
+  rebuild: {
+    available: boolean
+    outcome: "rebuild" | "unrecoverable" | "none"
+    problems: string[]
+  }
+  retraction: { refusal: string | null }
 }
 
-export const EVENT_LABEL: Record<PublicationEvent["kind"], string> = {
-  prepared: "Package prepared and verified",
-  exported: "Exported (downloaded locally) — not published",
-  simulated: "SIMULATED — NOT ACTUALLY PUBLISHED",
-  needs_attention: "Needs Attention",
+const TIMELINE_TONE: Record<TimelineItem["tone"], string> = {
+  neutral: "",
+  ok: "border-emerald-500/40",
+  warning: "border-amber-500/50",
+  danger: "border-destructive/50",
 }
 
 const ALL_FILES = ["video.mp4", "post.txt", "manifest.json", "manifest.sha256"]
@@ -60,6 +76,7 @@ export function RelayPackage({
 }) {
   const titleId = useId()
   const heading = useRef<HTMLHeadingElement>(null)
+  const zone = useOwnerTimeZone()
   const detail = useQuery<Detail>(`/api/relay/publications/${id}`, refresh)
   const [error, setError] = useState("")
   const [failure, setFailure] = useState("")
@@ -84,11 +101,18 @@ export function RelayPackage({
     placement,
     integrity,
     history,
+    timeline,
+    filesState,
+    rebuild,
+    retraction,
   } = detail.data
   const fileUrl = (name: string, download = false) =>
     `/api/relay/publications/${p.id}/files/${name}${download ? "?download=1" : ""}`
   const open = p.status === "prepared" || p.status === "exported"
   const simulated = history.find((e) => e.kind === "simulated")
+  const retracted = p.status === "retracted"
+  const canRetract = demo && retraction.refusal === null
+  const filesGone = filesState !== "intact" && p.status !== "needs_attention"
 
   async function act(
     op: "export" | "simulate",
@@ -124,7 +148,9 @@ export function RelayPackage({
       if (!uncertain) ids.current.settle()
       if ((err as { code?: string }).code === "simulation-failed") {
         setFailure(errorText(err))
-        onChanged("The simulated posting step failed. Nothing was recorded.")
+        onChanged(
+          "The simulated posting step failed. The failed attempt is logged and you can retry.",
+        )
       } else {
         setError(errorText(err))
         onChanged(
@@ -133,6 +159,61 @@ export function RelayPackage({
             : "Relay refused the request.",
         )
       }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function retract(reason: string) {
+    setBusy(true)
+    setError("")
+    setFailure("")
+    const path = `/api/relay/publications/${p.id}/retract`
+    const body = { expectedRevision: p.revision, reason, confirmed: true }
+    try {
+      await api(path, {
+        body: { ...body, requestId: ids.current.for({ path, body }) },
+      })
+      ids.current.settle()
+      onChanged(
+        `${p.simulationRef ? RETRACTED_SIMULATED_LABEL : RETRACTED_LABEL}. No social network was contacted.`,
+      )
+    } catch (err) {
+      const uncertain = (err as { uncertain?: boolean }).uncertain
+      if (!uncertain) ids.current.settle()
+      setError(errorText(err))
+      onChanged(
+        uncertain
+          ? "The connection was interrupted."
+          : "Relay refused the retraction.",
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function rebuildFiles() {
+    setBusy(true)
+    setError("")
+    setFailure("")
+    const path = `/api/relay/publications/${p.id}/rebuild`
+    const body = {}
+    try {
+      await api(path, {
+        body: { ...body, requestId: ids.current.for({ path, body }) },
+      })
+      ids.current.settle()
+      onChanged("Package files rebuilt: byte-identical to the original.")
+    } catch (err) {
+      const uncertain = (err as { uncertain?: boolean }).uncertain
+      if (!uncertain) ids.current.settle()
+      setError(errorText(err))
+      // The refusal is logged (and may have flagged the package): reload.
+      onChanged(
+        uncertain
+          ? "The connection was interrupted."
+          : "The package files could not be rebuilt.",
+      )
     } finally {
       setBusy(false)
     }
@@ -170,8 +251,25 @@ export function RelayPackage({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <DemoBadge />
-        <StatusBadge status={p.status} />
+        <StatusBadge status={p.status} simulationRef={p.simulationRef} />
       </div>
+      {retracted && (
+        <div
+          role="status"
+          className="space-y-1 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+        >
+          <p className="font-semibold tracking-wide">
+            {p.simulationRef ? RETRACTED_SIMULATED_LABEL : RETRACTED_LABEL}
+          </p>
+          {history.find((e) => e.kind === "retracted")?.reason && (
+            <p>Reason: {history.find((e) => e.kind === "retracted")?.reason}</p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            This package is final: it can&apos;t be exported, simulated or
+            downloaded. Your Tempo schedule was not changed.
+          </p>
+        </div>
+      )}
       {p.status === "simulated" && (
         <div
           role="status"
@@ -209,6 +307,30 @@ export function RelayPackage({
           can&apos;t be exported or simulated any more, even if the cause is
           reverted.
         </p>
+      )}
+
+      {filesGone && (
+        <div
+          role={rebuild.outcome === "unrecoverable" ? "alert" : "status"}
+          className="space-y-1 rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm"
+        >
+          <p className="font-medium">
+            {filesState === "missing"
+              ? "This package's files are missing from disk."
+              : "This package's files no longer match the manifest."}
+          </p>
+          {rebuild.outcome === "rebuild" && (
+            <p className="text-xs text-muted-foreground">
+              Relay can rebuild them from the approved records. A rebuild must
+              reproduce the original bytes exactly, or nothing changes.
+            </p>
+          )}
+          {rebuild.outcome === "unrecoverable" && (
+            <p className="text-xs">
+              They can&apos;t be rebuilt exactly: {rebuild.problems.join(" ")}
+            </p>
+          )}
+        </div>
       )}
 
       {open && integrity.ok && (
@@ -275,6 +397,7 @@ export function RelayPackage({
 
       {p.status !== "prepared" &&
         p.status !== "needs_attention" &&
+        !retracted &&
         integrity.ok && (
           <section aria-label="Package files" className="space-y-1">
             <h3 className="text-sm font-medium">Download package files</h3>
@@ -306,7 +429,8 @@ export function RelayPackage({
           <p className="font-medium">Simulated posting failed</p>
           <p>{failure}</p>
           <p className="text-xs text-muted-foreground">
-            Use “Review and simulate…” again to retry.
+            The failed attempt is logged below. The package stays exported: use
+            “Review and simulate…” again to retry.
           </p>
         </div>
       )}
@@ -316,9 +440,9 @@ export function RelayPackage({
           check will mark this package Needs Attention.
         </p>
       )}
-      {demo && open && (
+      {demo && (open || canRetract) && (
         <div className="flex flex-wrap gap-2">
-          {p.status === "prepared" && (
+          {open && p.status === "prepared" && (
             <Button
               onClick={() => act("export")}
               disabled={busy || !integrity.ok}
@@ -326,7 +450,7 @@ export function RelayPackage({
               Export package
             </Button>
           )}
-          {p.status === "exported" && (
+          {open && p.status === "exported" && (
             <SimulateDialog
               publication={p}
               postText={postText}
@@ -339,36 +463,48 @@ export function RelayPackage({
               onSubmit={(input) => act("simulate", input)}
             />
           )}
-          <Button variant="outline" onClick={check} disabled={busy}>
-            Check integrity
+          {open && (
+            <Button variant="outline" onClick={check} disabled={busy}>
+              Check integrity
+            </Button>
+          )}
+          {canRetract && (
+            <RetractDialog
+              publication={p}
+              channel={channel}
+              busy={busy}
+              onSubmit={retract}
+            />
+          )}
+        </div>
+      )}
+      {demo && rebuild.available && rebuild.outcome !== "none" && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={rebuildFiles} disabled={busy}>
+            Rebuild package
           </Button>
         </div>
       )}
 
-      <section aria-label="Package history" className="space-y-1">
-        <h3 className="text-sm font-medium">History</h3>
+      <section aria-label="Package timeline" className="space-y-1">
+        <h3 className="text-sm font-medium">Timeline</h3>
         <ol className="space-y-1 text-xs">
-          {history.map((e) => (
-            <li key={e.id} className="rounded border px-2 py-1">
-              r{e.revision} · {EVENT_LABEL[e.kind]}
-              {e.reason ? ` — ${ATTENTION_LABEL[e.reason]}` : ""}
-              {e.simulationRef ? ` — ${e.simulationRef}` : ""}
-              {typeof e.details.notes === "string"
-                ? ` — notes: “${e.details.notes}”`
-                : ""}
+          {timeline.map((t) => (
+            <li
+              key={t.key}
+              className={`rounded border px-2 py-1 ${TIMELINE_TONE[t.tone]}`}
+            >
+              {t.revision !== null ? `r${t.revision} · ` : ""}
+              {t.label}
+              {t.detail ? ` — ${t.detail}` : ""}
               <span className="block text-muted-foreground">
-                {new Date(e.createdAt)
-                  .toISOString()
-                  .replace("T", " ")
-                  .slice(0, 19)}{" "}
-                UTC
+                {relayTime(t.at, zone)}
+                {t.shortRequestId ? ` · request ${t.shortRequestId}` : ""}
               </span>
             </li>
           ))}
         </ol>
-        <p className="sr-only">
-          Current status: {PUBLICATION_STATUS_LABEL[p.status]}
-        </p>
+        <p className="sr-only">Current status: {statusLabel(p)}</p>
       </section>
     </article>
   )

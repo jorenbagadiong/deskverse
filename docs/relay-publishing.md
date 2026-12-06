@@ -1,4 +1,4 @@
-# Relay publishing (DV-007B1–B2, mock-first)
+# Relay publishing (DV-007B1–B3, mock-first)
 
 Relay prepares verified export packages for approved, scheduled videos and
 tracks what happens to them. DV-007B1 is **mock-first**: the only channels
@@ -12,13 +12,15 @@ PUBLISHED**.
   no upload code and no browser automation. Tests fail if any request
   leaves 127.0.0.1 or reaches a TikTok, YouTube, Google or Meta domain.
 - **No real "published" state exists.** The database allows only
-  `prepared`, `exported`, `simulated` and `needs_attention`.
+  `prepared`, `exported`, `simulated`, `needs_attention` and `retracted`.
+  A retracted simulation reads **SIMULATED POST RETRACTED — NOTHING WAS
+  EVER PUBLISHED**.
 - **Mock can't become real.** `channel_mode` must be `'mock'` and
   `is_demo` must match it (database checks), and both are immutable. A real
   channel needs a new migration and a separately authorized connection
   flow; changing a label or a flag can't do it.
 - **Demo only writes.** Every write (post texts, packages, export,
-  simulation) requires Relay demo mode, which fails closed unless:
+  simulation, retraction, rebuild) requires Relay demo mode, which fails closed unless:
   `DESKVERSE_RELAY_DEMO=1`; the app's database is a guarded test database
   (`deskverse_test` or `deskverse_test_*`, a role containing "test"); and
   `DESKVERSE_DATA_DIR` is inside the system temp folder. On the owner's
@@ -47,15 +49,19 @@ Approved video → Tempo schedule (active, valid) → **Prepare package**
 permission to publish) → **Preview** → **Export** (local downloads) →
 **Simulate publishing** (demo channel only) → history.
 
-| Status            | Meaning                                                  | Set by                                      |
-| ----------------- | -------------------------------------------------------- | ------------------------------------------- |
-| `prepared`        | Package built and verified                               | Owner (Prepare)                             |
-| `exported`        | Package downloaded or opened locally — **not published** | Owner (Export)                              |
-| `simulated`       | Mock adapter ran: **SIMULATED — NOT ACTUALLY PUBLISHED** | Owner (Simulate), demo channels only        |
-| `needs_attention` | Something changed; export and simulation are blocked     | Tempo trigger or a failed check (see below) |
+| Status            | Meaning                                                              | Set by                                                                 |
+| ----------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `prepared`        | Package built and verified                                           | Owner (Prepare)                                                        |
+| `exported`        | Package downloaded or opened locally — **not published**             | Owner (Export)                                                         |
+| `simulated`       | Mock adapter ran: **SIMULATED — NOT ACTUALLY PUBLISHED**             | Owner (Simulate), demo channels only                                   |
+| `needs_attention` | Something changed; export and simulation are blocked                 | Tempo trigger, a failed check, or an unrecoverable rebuild (see below) |
+| `retracted`       | The owner ended this package (**final**); nothing was ever published | Owner (Retract), with a reason                                         |
 
-`simulated` and `needs_attention` are final. A flagged package never
+`simulated`, `needs_attention` and `retracted` are final, except that a
+simulated package can still be retracted. A flagged package never
 becomes valid again, even if the cause is reverted: prepare a new one.
+Reasons for `needs_attention` now also include `package_unrecoverable`
+(files lost and can't be rebuilt exactly).
 
 ## Mock publishing workflow (DV-007B2)
 
@@ -79,23 +85,107 @@ becomes valid again, even if the cause is reverted: prepare a new one.
    the owner confirmation, the notes and "synthetic demo evidence; not
    proof of a post".
 
-**Failure and retry.** A demo switch in the dialog makes the mock step fail
-(HTTP 502 `simulation-failed`): the transaction rolls back, nothing is
-recorded, the package stays exported, and the owner can retry. A lost
-response keeps its request ID, so a retry can only replay the recorded
-outcome; the page also reloads the package and shows what was saved. A
-second completion, a stale revision or a package that needs attention is
-refused (409). Failed attempts aren't persisted in B2 (the event kinds
-don't include one); a `simulation_failed` event would need a new
-migration (proposed for DV-007B3).
+**Failure and retry.** A demo switch in the dialog makes the mock step
+fail (HTTP 502 `simulation-failed`). From DV-007B3 the failed attempt is
+**persisted** (see below): the package stays `exported` at the same
+revision, the failure appears in its timeline, and the owner can retry. A
+lost response keeps its request ID, so a retry can only replay the
+recorded outcome; the page also reloads the package and shows what was
+saved. A second completion, a stale revision or a package that needs
+attention is refused (409).
 
 **Dashboard.** Counts for Ready to prepare, Packages prepared, Exported,
-Simulated and Needs Attention; one queue per status (with the demo
-channel and any attention reason); and Recent activity (last 20 events).
+Simulated, Needs Attention and Retracted; one queue per status (with the
+demo channel and any attention reason); and Recent activity (the last 20
+status events, failed attempts and rebuilds, newest first, with a link to
+the history page).
 
 **Read-only readiness.** The package view uses the same rule as the locked
 checks (`attentionReasonFor`) to show whether the next export, simulation
 or check would flag the package — without recording anything.
+
+## Failed attempts: the log (DV-007B3)
+
+`relay_publication_log` (migration `0011_relay_history_recovery`) is an
+append-only table beside `relay_publication_events`; the events table, its
+one-event-per-revision rule and the revision semantics are unchanged.
+
+| Column                       | Notes                                                              |
+| ---------------------------- | ------------------------------------------------------------------ |
+| `kind`                       | `simulation_failed`, `package_rebuilt` or `package_rebuild_failed` |
+| `code`, `message`            | Short machine code; plain message of 1–500 characters              |
+| `details`                    | JSON object, at most 8 192 bytes                                   |
+| `request_id`, `request_hash` | Unique request ID (both set or both null); the payload hash        |
+
+The table can't be updated, deleted or truncated (triggers). A failed
+simulation is recorded in its own committed transaction, then reported as
+HTTP 502. Repeating the **same request** replays the logged failure
+without a second entry; the **same request ID with a different payload**
+(or another operation) is refused with 409 `request-reused`. Retrying with
+a new request ID is allowed and may succeed.
+
+## Retraction (DV-007B3)
+
+**Retract package…** ends a package that was prepared, exported or
+simulated. It is refused for a package that needs attention or is already
+retracted. The dialog requires a reason (plain text, 1–500 characters, no
+links) and an explicit confirmation (the server refuses `confirmed` other
+than `true`), and runs under the same locks and request-ID rules as the
+other writes. The `retracted` event records the reason.
+
+- A retracted simulation keeps its `DEMO-SIM-…` reference and reads
+  **SIMULATED POST RETRACTED — NOTHING WAS EVER PUBLISHED**; anything else
+  reads **Retracted — nothing was published**.
+- It is final: no export, simulation or integrity check afterwards.
+- It does **not** touch the Tempo schedule.
+- File downloads are refused (409 `package-retracted`); the files may stay
+  on disk.
+- Retracting never contacts a social network: nothing was ever published.
+
+## Rebuilding package files (DV-007B3)
+
+Package files are derived data and aren't in backups, so after a restore
+they are missing. A rebuild is **byte-identical or nothing**:
+
+1. The manifest is a pure function of its inputs (`src/lib/relay/manifest.ts`).
+   Since B3, preparing a package records the inputs that can't be derived
+   from pinned rows (`preparedAt`, owner time zone, quota date) in the
+   `prepared` event. Packages prepared before that (B2-era demo rows)
+   have no record and can't be rebuilt.
+2. Every pin must verify: the Pixel MP4's SHA-256, the Vera review
+   checksum, the approval decision, the post-text checksum and the
+   schedule revision.
+3. The rebuilt manifest must reproduce the stored `package_sha256` exactly.
+   The build happens in `<id>.partial`; the old folder is replaced only
+   after the checksum matches.
+
+**Success:** a `package_rebuilt` log entry, status and revision unchanged.
+**Failure:** a `package_rebuild_failed` log entry. An open package
+(prepared or exported) moves to `needs_attention` with reason
+`package_unrecoverable` through the normal event path; simulated and
+retracted packages are never moved, only logged. A package that already
+needs attention is not rebuilt.
+
+Entry points (demo mode only; the same guard as every write):
+
+- The **Rebuild package** button on a package whose files are missing.
+- `yarn relay:rebuild` — a dry run by default that lists what would be
+  rebuilt, left alone or unrecoverable; `yarn relay:rebuild --apply`
+  rebuilds. It exits 1 if any package couldn't be rebuilt.
+- `yarn db:backup:verify` reports, for Relay, how many packages a backup
+  contains and how many are rebuildable or not (and why).
+
+## History views (read-only)
+
+`/relay/history` lists every package, newest first, with filters for
+status, channel, platform, the date range it was prepared in (UTC dates,
+inclusive) and a text search over the ticket number (`AFT-0007`), ticket
+title and product. It paginates 20 at a time like the Approval Inbox.
+Each package expands to **one merged timeline** of status events and log
+entries (newest first): a label, the time, the first eight characters of
+the request ID, and any reason or message. The page has no write buttons.
+At migration 0009 it says "Publishing isn't set up on this database yet";
+at 0010 it shows status events only.
 
 ## Safety checks
 
@@ -158,7 +248,7 @@ guidance is separate from the link: YouTube Shorts description links
 aren't clickable (verified, YouTube Help); TikTok and Instagram caption
 behaviour wasn't verified and is labelled so.
 
-## Database (migration `0010_relay_publications`)
+## Database (migrations `0010_relay_publications`, `0011_relay_history_recovery`)
 
 - `relay_post_texts`: append-only versions per video and platform.
 - `relay_publications`: one row per package, pinned through composite
@@ -168,13 +258,22 @@ behaviour wasn't verified and is labelled so.
   simulation per schedule; unique simulation references `DEMO-SIM-<uuid>`.
 - `relay_publication_events`: append-only history, one event per revision
   (checked at commit), request IDs for idempotent replay.
+- `relay_publication_log` (0011): see above.
 - Guards refuse deletion, pin changes, reclassification and backward
-  status moves. The owner database stays at 0009 until the owner
-  separately authorizes this migration.
+  status moves. **0011** widens the status, event-kind and attention-reason
+  checks (`retracted`, `package_unrecoverable`), lets a retracted package
+  keep its simulation reference, and replaces the publication and history
+  guard functions: `retracted` is final, a `needs_attention` package never
+  changes, and the history guard maps each status to its one matching event
+  kind (failing closed for anything unknown). It rewrites no existing row.
+- The owner database stays at 0009 until the owner separately authorizes
+  the migration to 0010 and 0011 (runbook: [Migrating your database to
+  0010 and 0011](database-architecture.md#migrating-your-database-to-0010-and-0011)).
 
-Backups: the three tables are included in format-3 backups through the
-PostgreSQL dump (format unchanged). Package files are derived and aren't
-backed up; after a restore they show as missing (rebuilding is DV-007B3).
+Backups: all four tables are included in format-3 backups through the
+PostgreSQL dump (format unchanged), and a 0010 backup still restores.
+Package files are derived and aren't backed up; after a restore they show
+as missing and are rebuilt as described above.
 
 ## Running the demo
 
@@ -196,7 +295,10 @@ owner's database URL is never given to the demo app.
 | `GET /api/relay/candidates/:scheduleId`       | Live eligibility, frozen link, template, latest post text |
 | `POST /api/relay/post-texts`                  | Save a post-text version (demo)                           |
 | `POST /api/relay/publications`                | Prepare a package (demo)                                  |
-| `GET /api/relay/publications/:id`             | Package, integrity, files, history                        |
+| `GET /api/relay/publications/:id`             | Package, integrity, files, merged timeline, rebuild state |
+| `GET /api/relay/history`                      | Filtered, paginated package list (read-only)              |
+| `POST /api/relay/publications/:id/retract`    | Retract with a reason and confirmation (demo)             |
+| `POST /api/relay/publications/:id/rebuild`    | Rebuild missing package files, byte-identical (demo)      |
 | `POST /api/relay/publications/:id/export`     | Record an export (demo)                                   |
 | `POST /api/relay/publications/:id/simulate`   | Mock adapter (demo)                                       |
 | `POST /api/relay/publications/:id/check`      | Explicit integrity check (demo)                           |
@@ -214,11 +316,10 @@ November 2026).
 
 ## Next
 
-- **DV-007B3:** publication history views, persisted failed attempts
-  (`simulation_failed`, needs a migration), retraction and package
-  rebuilding after a restore.
-- **Later, separately authorized:** manual confirmation of a real post
-  with genuine evidence (post URL) as a different record type for a
-  non-mock channel, including recording a post that exists after an
+- **Pending the owner's authorization:** migrating the owner's database
+  (still at 0009) to 0010 and 0011. Nothing has been run against it.
+- **Later, separately authorized:** real accounts. Manual confirmation of a
+  real post with genuine evidence (post URL) as a different record type for
+  a non-mock channel, including recording a post that exists after an
   approval was withdrawn (flagged for corrective action). Mock records can
   never be converted into it.

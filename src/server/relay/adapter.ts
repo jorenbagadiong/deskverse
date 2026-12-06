@@ -50,7 +50,10 @@ export interface PublishOptions {
   demoFailure?: boolean
 }
 
-/** A publish step that failed; nothing is recorded and a retry is safe. */
+/**
+ * A publish step that failed. The package doesn't change (the attempt is
+ * logged in relay_publication_log from migration 0011) and a retry is safe.
+ */
 export class PublishFailure extends Error {
   constructor(message: string) {
     super(message)
@@ -82,7 +85,7 @@ export class MockPublishingAdapter implements PublishingAdapter {
       throw new Error("The mock adapter only simulates its own demo channel.")
     if (options.demoFailure)
       throw new PublishFailure(
-        "The simulated posting step failed (demo failure). Nothing was recorded.",
+        "The simulated posting step failed (demo failure).",
       )
     return {
       kind: "simulated",

@@ -218,8 +218,8 @@ export function SimulateDialog({
               onChange={(e) => setDemoFailure(e.target.checked)}
             />
             <span>
-              Demo test: make this simulated posting attempt fail (nothing is
-              recorded; you can retry).
+              Demo test: make this simulated posting attempt fail (the failed
+              attempt is logged, the package stays exported, and you can retry).
             </span>
           </label>
         </div>

@@ -787,7 +787,7 @@ describe("backup and restore with ticket videos", () => {
         })
         expect(manifest.formatVersion).toBe(3)
         expect(manifest.database.migrations.current).toBe(
-          "0010_relay_publications",
+          "0011_relay_history_recovery",
         )
         expect(manifest.ticketVideos?.deliverables).toBe(1)
         expect(

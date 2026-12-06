@@ -102,6 +102,43 @@ export async function migrationStatus(
 }
 
 /**
+ * How the database's applied migrations relate to this checkout's journal:
+ * - `equal`: exactly the journal;
+ * - `behind`: an exact prefix of the journal (newer code, older database);
+ * - `ahead`: the database has migrations this checkout doesn't know;
+ * - `diverged`: only known migrations, but not a prefix (a gap, a
+ *   duplicate or another order): the history doesn't match this code;
+ * - `empty`: nothing was ever applied.
+ */
+export type MigrationRelation =
+  "equal" | "behind" | "ahead" | "diverged" | "empty"
+
+/** Pure: classifies applied timestamps against a journal. */
+export function relateMigrations(
+  applied: readonly number[],
+  journal: Journal,
+): MigrationRelation {
+  const known = new Set(journal.entries.map((entry) => entry.when))
+  if (applied.some((when) => !known.has(when))) return "ahead"
+  if (applied.length === 0) return "empty"
+  const sorted = [...applied].sort((a, b) => a - b)
+  const prefix = journal.entries.slice(0, sorted.length)
+  const isPrefix =
+    prefix.length === sorted.length &&
+    prefix.every((entry, index) => entry.when === sorted[index])
+  if (!isPrefix) return "diverged"
+  return sorted.length === journal.entries.length ? "equal" : "behind"
+}
+
+/** Read-only: the database's relation to this checkout's journal. */
+export async function migrationRelation(
+  db: Queryable,
+  journal: Journal,
+): Promise<MigrationRelation> {
+  return relateMigrations(await appliedTimestamps(db), journal)
+}
+
+/**
  * Applies pending migrations. Returns the tags it applied (empty when the
  * schema was already current).
  */

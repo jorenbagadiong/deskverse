@@ -495,7 +495,14 @@ recognise: ask first.
 
 ### Step 3: back up with the 0006-era tool
 
-Today's `yarn db:backup` refuses a database whose schema isn't current.
+> **Historical (DV-007B3):** this workaround is no longer needed. Plain
+> `yarn db:backup` now works when the database is behind the code (its
+> applied migrations are an exact prefix of the code's journal) and records
+> the database's own level. See [Migrating your database to 0010 and
+> 0011](database-architecture.md#migrating-your-database-to-0010-and-0011).
+> The step is kept as the record of how the 0009 migration was done.
+
+At the time, `yarn db:backup` refused a database whose schema isn't current.
 Use commit `9d885b1`: the last commit whose newest migration is `0006`. Its
 backup code is identical to `ed7b680`'s (the only difference between them
 is ticket-upload MP4 validation, which backups don't use), and it writes

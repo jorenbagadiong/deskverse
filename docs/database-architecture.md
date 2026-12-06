@@ -35,6 +35,7 @@ render jobs stay as files on disk (see [Pixel Studio compatibility](#9-pixel-stu
 10. [Security](#10-security)
 11. [Common connection problems](#11-common-connection-problems)
 12. [Limitations and next milestone](#12-limitations-and-next-milestone)
+13. [Migrating your database to 0010 and 0011](#migrating-your-database-to-0010-and-0011) (runbook: rehearsed on scratch data, not run on your database)
 
 ## 1. Overview
 
@@ -189,11 +190,12 @@ features that need it, starting with DV-004B.
 
 ## 5. Migrations
 
-| Command            | What it does                                                           |
-| ------------------ | ---------------------------------------------------------------------- |
-| `yarn db:generate` | Turns schema.ts changes into a new SQL file in `drizzle/` (no DB)      |
-| `yarn db:migrate`  | Applies pending migrations to `DATABASE_URL`; safe to repeat           |
-| `yarn db:check`    | Read-only status: connection, schema state, server version, setup time |
+| Command                           | What it does                                                                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `yarn db:generate`                | Turns schema.ts changes into a new SQL file in `drizzle/` (no DB)                                                                  |
+| `yarn db:migrate`                 | Applies pending migrations to `DATABASE_URL`; safe to repeat                                                                       |
+| `yarn db:migrate --test-database` | The same for the shared test database in `DATABASE_TEST_URL` (refused unless the test-database guard passes; never `DATABASE_URL`) |
+| `yarn db:check`                   | Read-only status: connection, schema state, server version, setup time                                                             |
 
 How it works:
 
@@ -333,7 +335,17 @@ offline only**.
    - a Deskverse Next.js server is running from this repository;
    - any process is working inside the data folder (e.g. FFmpeg);
    - anything else is connected to the database;
-   - the schema isn't current.
+   - the database is **ahead** of this code (it holds migrations the code
+     doesn't know), its migration history **diverges** from the code's (a
+     gap, a duplicate: its applied migrations aren't a prefix of the
+     journal), or it has no migrations at all.
+
+   A database that is merely **behind** the code (its applied migrations
+   are an exact prefix of the journal, for example a database at 0009 with
+   code at 0011) is backed up as it is. Backups only read. The manifest
+   records the database's own migration level, and a restore lands at that
+   level (`yarn db:migrate` then brings it forward).
+
 3. Copy the new `deskverse-backup-<UTC time>/` folder to another drive.
 4. Start Deskverse again.
 
@@ -557,3 +569,193 @@ satisfy it). Every row is a DEMO row for a simulated channel. A trigger on
 revision changes. Format-3 backups include the new tables through the dump;
 package files are derived and not backed up. See
 [Relay publishing](relay-publishing.md).
+
+### Relay history and recovery (DV-007B3)
+
+Migration `0011_relay_history_recovery` adds the append-only
+`relay_publication_log` (failed simulation attempts and package rebuilds),
+the `retracted` status and event kind, and the `package_unrecoverable`
+attention reason, and replaces the Relay publication and history guard
+functions. It rewrites no existing row and applies cleanly on 0010.
+Format-3 backups include the new table through the dump and the row-count
+manifest; the backup format is unchanged, and a backup taken at 0010 still
+restores (then `yarn db:migrate` brings it to 0011). `yarn
+db:backup:verify` also reports how many Relay packages a backup contains
+and how many can be rebuilt. See [Relay publishing](relay-publishing.md).
+
+## Migrating your database to 0010 and 0011
+
+**Status: not run on your database.** Your own database (the one
+`DATABASE_URL` in `.env.local` points at) is still at migration
+`0009_tempo_scheduling`, and nothing in DV-007B1–B3 has changed it. Relay and
+its history page work read-only against it ("Publishing isn't set up on
+this database yet"). This is the runbook for when you decide to authorize
+the migration; do not run it before then. The migration is also the point
+where the `relay_*` tables appear, so there is nothing to migrate until you
+want Relay's demo records on this database (they are labelled demo, and
+demo writes still need the isolated demo environment).
+
+**It has been rehearsed**, command for command, on a scratch database (see
+[the rehearsal](#rehearsal-results) at the end), so the expected output
+below is what that run printed.
+
+What it changes: `0010` adds `relay_post_texts`, `relay_publications` and
+`relay_publication_events` and a pin key on `tempo_schedules`; `0011` adds
+`relay_publication_log` and widens the Relay checks and guard functions.
+Both run in **one transaction** (all or nothing). No existing row is
+rewritten and no media file is touched.
+
+**1. Stop everything that uses the database.** Stop `yarn dev` / `yarn
+start`, the worker and any render. Backups are offline, and `yarn
+db:backup` refuses while a Deskverse server runs from this repository.
+(The preflight script in [Tempo scheduling, step
+2](tempo-scheduling.md) checks all of it, including other checkouts.)
+
+**2. Take a verified backup.** From this checkout (`main`), with plain
+`yarn db:backup`: it works while the database is behind the code, and the
+manifest records the database's own level.
+
+```bash
+cd <this repository>
+yarn db:backup
+yarn db:backup:verify ~/.local/share/deskverse-backups/deskverse-backup-<UTC time>
+```
+
+Expected from `yarn db:backup`:
+
+```
+✓ Backup written and verified: ~/.local/share/deskverse-backups/deskverse-backup-<UTC time>
+  Database: <size> MB, schema 0009_tempo_scheduling, affiliate_tickets <n> rows, …, worker_tasks <n> rows
+  Media: …
+  Copy this folder to another drive to protect against disk loss.
+```
+
+The `schema` must read `0009_tempo_scheduling`. Keep that `Database:` line:
+it lists every table's row count, and step 5 compares against it. Expected
+from `yarn db:backup:verify`:
+
+```
+✓ Backup is intact: every checksum matches and the dump is readable.
+Relay: not in this backup (the schema predates migration 0010).
+```
+
+Copy the backup folder to another drive. Don't continue if either command
+fails: a backup that was refused means the database is ahead of the code or
+its history diverges (the message says which); stop and ask.
+
+**3. Check, migrate, check.**
+
+```bash
+yarn db:check
+```
+
+Expected: `Status:   ready — Local PostgreSQL is running, but the schema
+needs updating. Run: yarn db:migrate`.
+
+```bash
+yarn db:migrate
+```
+
+Expected:
+
+```
+Migrating <your database> on 127.0.0.1:5432…
+✓ Applied 2: 0010_relay_publications, 0011_relay_history_recovery. Current: 0011_relay_history_recovery.
+```
+
+```bash
+yarn db:check
+```
+
+Expected: `Status:   ready — Local PostgreSQL is running and the schema is up to
+date.` If the migration fails, the transaction rolls back and the database
+is exactly as it was at 0009: read the message (it never contains
+credentials), fix the cause and repeat. Running `yarn db:migrate` again
+afterwards prints `✓ Already up to date (0011_relay_history_recovery).`
+
+**4. Verify afterwards.**
+
+- The four Relay tables exist and are **empty**. This statement fails if any
+  table is missing and prints `0` only if all four are empty:
+
+  ```bash
+  sudo -u postgres psql deskverse -Atc "SELECT (SELECT count(*) FROM relay_post_texts) + (SELECT count(*) FROM relay_publications) + (SELECT count(*) FROM relay_publication_events) + (SELECT count(*) FROM relay_publication_log)"
+  ```
+
+- **Every other table's row count is unchanged.** Take a second backup
+  (the schema is current now) and compare its `Database:` line with the
+  one you kept from step 2: every table has the same count, and the only
+  additions are `relay_post_texts`, `relay_publication_events`,
+  `relay_publication_log` and `relay_publications`, each at `0 rows`.
+
+  ```bash
+  yarn db:backup
+  yarn db:backup:verify ~/.local/share/deskverse-backups/deskverse-backup-<UTC time>
+  ```
+
+  The second verify prints `Relay: 0 packages · 0 rebuildable · 0 not
+rebuildable · 0 log entries`, and the backup says `schema
+0011_relay_history_recovery`.
+
+- Start Deskverse again: `/relay` and `/relay/history` open, still
+  read-only ("Read-only."), with no packages.
+
+**5. Rollback.** Restore never overwrites, so rolling back means restoring
+the verified 0009 backup into a **new, empty** database and pointing
+`DATABASE_URL` and `DESKVERSE_DATA_DIR` at it. Your app's database role
+can't create databases, so create it as the PostgreSQL superuser, owned by
+that role. `yarn db:restore --target` takes the **name of the variable**
+(`DATABASE_URL`), not a URL, so give that one command a `DATABASE_URL`
+that ends in the new database's name (a value in the environment wins over
+`.env.local`; copy the line from `.env.local` and change only the database
+name at the end):
+
+```bash
+sudo -u postgres createdb -O deskverse_app deskverse_restored
+DATABASE_URL='postgresql://deskverse_app:<password>@127.0.0.1:5432/deskverse_restored' \
+  yarn db:restore ~/.local/share/deskverse-backups/deskverse-backup-<UTC time of the 0009 backup> \
+  --target DATABASE_URL --data-dir ~/deskverse-restored-data
+```
+
+Expected: `✓ Restored into deskverse_restored on 127.0.0.1:5432 and
+<data folder>` and `Schema 0009_tempo_scheduling; …` with the same row
+counts as the backup. Check it with the same `DATABASE_URL`: `yarn
+db:check` says `…the schema needs updating. Run: yarn db:migrate`, because
+it is at 0009 again. To use it, set `DATABASE_URL` and `DESKVERSE_DATA_DIR`
+in `.env.local` to the restored database and folder. Keep the migrated
+database until you are satisfied; its Relay tables are empty, so nothing
+is lost either way.
+
+### Rehearsal results
+
+Run on 2026-12-06 against a **scratch** database (`deskverse_test_rehearsal_*`,
+removed afterwards), never your database. It was created at exactly 0009 and
+seeded through the app's own code with 3 tickets (research, scripts, rendered
+videos, Vera reviews, human approvals) and 3 Tempo schedules (28 tables with
+data; 3 tickets, 3 approval decisions, 3 deliverables, 3 schedules, 117
+Vera findings, 9 attachments). The commands ran from a temporary copy of the
+working tree (no `.env` files; `HOME` and the data folder pointed at
+temporary folders), because the author's own dev server must not be
+stopped and `yarn db:backup` refuses while one runs from the repository: the
+code is identical. Everything printed what the runbook says, except the
+three corrections now in the text (no `jq` on this machine, `--target` takes
+a variable name, and the new database must be created by the superuser).
+
+| Step                                  | Result                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `yarn db:backup` (at 0009, code 0011) | exit 0, `schema 0009_tempo_scheduling`, every table's row count listed                                                |
+| `yarn db:backup:verify`               | exit 0, `Backup is intact…`, `Relay: not in this backup`                                                              |
+| `yarn db:check`                       | exit 0, `schema needs updating`                                                                                       |
+| `yarn db:migrate`                     | exit 0, `Applied 2: 0010_relay_publications, 0011_relay_history_recovery`                                             |
+| `yarn db:check`                       | exit 0, `schema is up to date`                                                                                        |
+| Relay tables                          | 4 present, all `0` rows; sum via `psql` is `0`; no other table's count changed                                        |
+| second backup + verify                | exit 0, `schema 0011_relay_history_recovery`, `Relay: 0 packages · 0 rebuildable · 0 not rebuildable · 0 log entries` |
+| rollback: `yarn db:restore`           | exit 0, restored at `0009_tempo_scheduling`, 0 Relay tables                                                           |
+| rollback: `yarn db:check`             | exit 0, `schema needs updating` (it is at 0009)                                                                       |
+| counts, restored vs. before migration | identical for every table                                                                                             |
+
+The migrations were also applied to scratch databases in the test suites:
+0011 on empty, on a populated 0010 database and on a restored 0010 backup
+(`tests/db/relay-history.db.test.ts`), 0010 on top of 0009 in
+`tests/db/relay.db.test.ts`, and backups of databases that are behind, equal,
+ahead and diverged in `tests/db/backup-behind.db.test.ts`.

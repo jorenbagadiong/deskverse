@@ -2,7 +2,7 @@
 
 **Version 1.1:** Affiliate Ticket architecture (approved 2026-11-21)
 **Environment:** your own computer, Windows 11 + WSL2 Ubuntu
-**Current milestone:** DV-007B, Relay publishing (DV-007B1 committed; DV-007B2 mock publishing workflow implemented, awaiting review). DV-007A Tempo scheduling is complete.
+**Current milestone:** DV-007B, Relay publishing (DV-007B1 committed; DV-007B2 and DV-007B3 implemented, awaiting review). Real accounts are deferred. DV-007A Tempo scheduling is complete.
 
 ## 1. Vision
 
@@ -189,8 +189,16 @@ products are processing, blocked or under revision.
   packages, owner-reviewed post text, the `/relay` page and an isolated demo
   server) is committed. DV-007B2 (owner-confirmed mock publishing with a
   review dialog, failure and retry handling, and the Relay dashboard) is
-  implemented and awaiting review. The owner database stays at 0009.
-  DV-007B3 (history and recovery) follows. See
+  implemented and awaiting review. **DV-007B3 (history and recovery) is
+  done:** migration `0011_relay_history_recovery`, persisted failed
+  attempts (`relay_publication_log`), owner retraction, byte-identical
+  package rebuild after a restore (`yarn relay:rebuild`), `/relay/history`,
+  and the Office Live mode following the new states. The owner database
+  stays at 0009: migrating it to 0010 and 0011 is **pending the owner's
+  authorization** (runbook in
+  [Database architecture](database-architecture.md#migrating-your-database-to-0010-and-0011)).
+  Real accounts (OAuth, uploads, a real "published" state) are still
+  deferred and need separate approval. See
   [Relay publishing](relay-publishing.md).
 
 _Acceptance:_ publication status accurately distinguishes Scheduled,

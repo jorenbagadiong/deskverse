@@ -1,3 +1,8 @@
+import {
+  parseCopy,
+  summarizeRelayBackup,
+  type RelayBackupSummary,
+} from "@/lib/relay/backup-summary"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createReadStream, createWriteStream, promises as fs } from "node:fs"
@@ -25,7 +30,11 @@ import {
 } from "@/server/backup/manifest"
 import { redact, type DatabaseConfig } from "@/server/db/config"
 import { classifyDatabaseError } from "@/server/db/errors"
-import { migrationStatus, type Journal } from "@/server/db/migrations"
+import {
+  migrationRelation,
+  migrationStatus,
+  type Journal,
+} from "@/server/db/migrations"
 
 /**
  * Offline backup and restore of Deskverse's data (DV-004A).
@@ -687,11 +696,24 @@ export async function createBackup(
       throw new BackupError(
         "Another program is connected to the Deskverse database. Stop Deskverse (and any worker) first.",
       )
-    const status = await migrationStatus(client, journal)
-    if (status.ahead || status.pending.length > 0)
+    // A backup only reads, so a database that is behind the code (its
+    // applied migrations are an exact prefix of the journal) can be backed
+    // up as it is; the manifest records the database's own level. Newer or
+    // diverged databases can't be described by this code and are refused.
+    const relation = await migrationRelation(client, journal)
+    if (relation === "ahead")
       throw new BackupError(
-        "The database schema isn't current. Run yarn db:migrate (or update the code) before backing up.",
+        "The database has migrations this code doesn't know about (it was migrated by newer code). Update the code before backing up.",
       )
+    if (relation === "diverged")
+      throw new BackupError(
+        "The database's migration history doesn't match this code's (it isn't a prefix of it). Don't back up with this checkout; use the code that migrated it.",
+      )
+    if (relation === "empty")
+      throw new BackupError(
+        "The database has no migrations applied, so there is nothing to back up. Run yarn db:migrate first.",
+      )
+    const status = await migrationStatus(client, journal)
     await verifyVeraRecords(client)
     const version = await client.query<{ v: string }>(
       "SELECT current_setting('server_version') AS v",
@@ -1117,4 +1139,52 @@ export async function restoreBackup({
     tables: restored.tables,
     migration: restored.status.current,
   }
+}
+
+/**
+ * Relay's summary of a backup, for `yarn db:backup:verify` (DV-007B3):
+ * how many packages it holds and how many could be rebuilt after a restore.
+ * Read-only; reads the Relay rows out of the dump with `pg_restore
+ * --data-only` (no database connection) and the MP4 checksums from the
+ * manifest. Package files themselves aren't in backups.
+ */
+export async function relayBackupSummary(
+  dir: string,
+): Promise<RelayBackupSummary> {
+  const manifest = await readManifest(dir)
+  const tables = manifest.database.tables
+  const none: RelayBackupSummary = {
+    present: false,
+    packages: 0,
+    rebuildable: 0,
+    notRebuildable: 0,
+    logEntries: null,
+    reasons: {},
+  }
+  if (!("relay_publications" in tables)) return none
+  const logEntries =
+    "relay_publication_log" in tables ? tables.relay_publication_log : null
+  if (tables.relay_publications === 0)
+    return { ...none, present: true, logEntries }
+  const out = await runPgTool(
+    "pg_restore",
+    [
+      "--data-only",
+      "--table=relay_publications",
+      "--table=relay_publication_events",
+      "--file=-",
+      path.join(dir, DATABASE_DUMP_FILE),
+    ],
+    null,
+  )
+  return summarizeRelayBackup({
+    publications: parseCopy(out, "relay_publications"),
+    events: parseCopy(out, "relay_publication_events"),
+    videoSha256: new Set(
+      (manifest.ticketVideos?.files ?? [])
+        .filter((f) => f.path.endsWith("/output/video.mp4"))
+        .map((f) => f.sha256),
+    ),
+    logEntries,
+  })
 }

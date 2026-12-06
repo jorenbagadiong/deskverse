@@ -33,9 +33,15 @@ import {
  * - Ctrl+C stops the app and removes the scratch database and folder.
  *
  * Nothing here contacts a social network; channels are simulated.
+ *
+ * RELAY_DEMO_AT_0009=1 (DV-007B3) starts the owner's situation instead: a
+ * scratch database migrated only to 0009_tempo_scheduling (no Relay tables),
+ * nothing seeded and Relay demo mode OFF, so /relay and /relay/history show
+ * what the owner's normal server shows at 0009. Default port 3221.
  */
 
-const PORT = Number(process.env.RELAY_DEMO_PORT ?? 3220)
+const AT_0009 = process.env.RELAY_DEMO_AT_0009 === "1"
+const PORT = Number(process.env.RELAY_DEMO_PORT ?? (AT_0009 ? 3221 : 3220))
 const fromFile = readEnvFile()
 const test = parseDatabaseUrl(
   process.env.DATABASE_TEST_URL || fromFile.DATABASE_TEST_URL,
@@ -102,17 +108,33 @@ async function main() {
   )
   const pool = createPool({ ...base, database: name }, { max: 6 })
   try {
-    await runMigrations(pool, journal, migrationsFolder())
-    sites = await startFixtureSites()
-    console.log(
-      "[relay demo] seeding three DEMO approved videos (renders take a minute)…",
-    )
-    const seeded = await seedRelayFixtures({
-      pool,
-      dataRoot: dataDir,
-      fixturePort: sites.port,
-    })
-    console.log(`[relay demo] seeded ${seeded.length} scheduled DEMO videos.`)
+    if (AT_0009) {
+      // A copy of the migrations folder whose journal stops at 0009.
+      const folder = path.join(dataDir, "migrations-0009")
+      await fs.cp(migrationsFolder(), folder, { recursive: true })
+      const last = journal.entries.findIndex(
+        (e) => e.tag === "0009_tempo_scheduling",
+      )
+      const upTo = { ...journal, entries: journal.entries.slice(0, last + 1) }
+      await fs.writeFile(
+        path.join(folder, "meta", "_journal.json"),
+        JSON.stringify(upTo),
+      )
+      await runMigrations(pool, upTo, folder)
+      console.log("[relay demo] scratch database migrated to 0009 only.")
+    } else {
+      await runMigrations(pool, journal, migrationsFolder())
+      sites = await startFixtureSites()
+      console.log(
+        "[relay demo] seeding three DEMO approved videos (renders take a minute)…",
+      )
+      const seeded = await seedRelayFixtures({
+        pool,
+        dataRoot: dataDir,
+        fixturePort: sites.port,
+      })
+      console.log(`[relay demo] seeded ${seeded.length} scheduled DEMO videos.`)
+    }
   } finally {
     await pool.end()
   }
@@ -128,7 +150,7 @@ async function main() {
         DATABASE_URL: urlFor(name),
         DATABASE_TEST_URL: "",
         DESKVERSE_DATA_DIR: dataDir,
-        DESKVERSE_RELAY_DEMO: "1",
+        ...(AT_0009 ? {} : { DESKVERSE_RELAY_DEMO: "1" }),
       },
     },
   )

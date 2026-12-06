@@ -73,7 +73,13 @@ function rows(overrides: Partial<LiveRows> = {}): LiveRows {
       timeZone: "Europe/Amsterdam",
     },
     relay: {
-      counts: { prepared: 0, exported: 0, simulated: 0, needs_attention: 0 },
+      counts: {
+        prepared: 0,
+        exported: 0,
+        simulated: 0,
+        needs_attention: 0,
+        retracted: 0,
+      },
       newest: null,
     },
     ...overrides,
@@ -317,6 +323,7 @@ describe("live mapping: the database", () => {
       exported: 1,
       simulated: 3,
       needs_attention: 0,
+      retracted: 0,
     }
     expect(
       buildOfficeLiveState(rows({ relay: { counts, newest: null } })).employees
@@ -334,6 +341,86 @@ describe("live mapping: the database", () => {
       status: "waiting",
       needsYou: "1 publication needs your attention on the Relay page.",
       destination: "inbox",
+    })
+  })
+
+  describe("Relay history and recovery (DV-007B3)", () => {
+    const counts = {
+      prepared: 0,
+      exported: 1,
+      simulated: 1,
+      needs_attention: 0,
+      retracted: 0,
+    }
+    const relayOf = (relay: LiveRows["relay"]) =>
+      buildOfficeLiveState(rows({ relay })).employees.relay
+
+    it("counts retracted packages separately and stays idle", () => {
+      expect(
+        relayOf({ counts: { ...counts, retracted: 2 }, newest: null }),
+      ).toMatchObject({
+        status: "idle",
+        rightNow: "Publications: 1 exported, 1 simulated, 2 retracted",
+      })
+      // Only retracted: still a publication history, not "none yet".
+      expect(
+        relayOf({
+          counts: {
+            prepared: 0,
+            exported: 0,
+            simulated: 0,
+            needs_attention: 0,
+            retracted: 1,
+          },
+          newest: null,
+        }).rightNow,
+      ).toBe("Publications: 1 retracted")
+    })
+
+    it("a failed attempt on an open package waits for you to retry from Relay", () => {
+      const e = relayOf({ counts, failedAttempts: 1, newest: null })
+      expect(e).toMatchObject({
+        status: "waiting",
+        needsYou: "Simulated posting failed: retry from Relay",
+        destination: "inbox",
+        waitingFor: "you",
+      })
+      expect(e.rightNow).toContain("simulated posting failed")
+    })
+
+    it("needs attention outranks a failed attempt", () => {
+      expect(
+        relayOf({
+          counts: { ...counts, needs_attention: 1 },
+          failedAttempts: 2,
+          newest: null,
+        }).needsYou,
+      ).toBe("1 publication needs your attention on the Relay page.")
+    })
+
+    it("missing package files say how many packages need rebuilding", () => {
+      expect(relayOf({ counts, missingFiles: 1, newest: null }).rightNow).toBe(
+        "Publications: 1 exported, 1 simulated · 1 package needs rebuilding",
+      )
+      expect(relayOf({ counts, missingFiles: 3, newest: null }).rightNow).toBe(
+        "Publications: 1 exported, 1 simulated · 3 packages need rebuilding",
+      )
+      // Rebuilding is housekeeping, not a request for you.
+      expect(relayOf({ counts, missingFiles: 3, newest: null }).status).toBe(
+        "idle",
+      )
+    })
+
+    it("zero or unknown (absent) failures and missing files add nothing", () => {
+      for (const extra of [{}, { failedAttempts: 0, missingFiles: 0 }])
+        expect(relayOf({ counts, ...extra, newest: null })).toMatchObject({
+          status: "idle",
+          rightNow: "Publications: 1 exported, 1 simulated",
+        })
+    })
+
+    it("a database at 0010 (no log table) reports no failed attempts", () => {
+      expect(relayOf({ counts, newest: null }).status).toBe("idle")
     })
   })
 
@@ -440,6 +527,7 @@ describe("waiting for the owner", () => {
             exported: 0,
             simulated: 0,
             needs_attention: 2,
+            retracted: 0,
           },
           newest: null,
         },

@@ -1,6 +1,6 @@
 import { readOfficeState } from "@/server/office/state"
 import { pool } from "@/server/orchestrator/http"
-import { handle, jsonResponse } from "@/server/tickets/http"
+import { dataRoot, handle, jsonResponse } from "@/server/tickets/http"
 
 /**
  * GET /api/office/state (DV-002C Phase 2): one summarised, read-only view
@@ -10,6 +10,6 @@ import { handle, jsonResponse } from "@/server/tickets/http"
  */
 export async function GET(request: Request) {
   return handle(request, async () =>
-    jsonResponse(await readOfficeState(pool())),
+    jsonResponse(await readOfficeState(pool(), dataRoot())),
   )
 }

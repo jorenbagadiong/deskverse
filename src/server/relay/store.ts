@@ -5,6 +5,26 @@ import type pg from "pg"
 
 import { DEMO_CHANNELS, channelById } from "@/lib/relay/channels"
 import {
+  HISTORY_PAGE_SIZE,
+  eventItem,
+  logItem,
+  mergeTimeline,
+  type HistoryFilters,
+  type TimelineItem,
+} from "@/lib/relay/history"
+import {
+  buildManifest,
+  manifestRecordOf,
+  type ManifestRecord,
+} from "@/lib/relay/manifest"
+import {
+  NO_PREPARATION_RECORD,
+  planRebuild,
+  rebuildVerdict,
+  type FilesState,
+  type RebuildFacts,
+} from "@/lib/relay/rebuild"
+import {
   LINK_PLACEMENT,
   PLATFORM_NAME,
   TEMPLATE_DISCLOSURE,
@@ -13,12 +33,18 @@ import {
 } from "@/lib/relay/text"
 import {
   MOCK_ACCOUNT_LABEL,
+  RETRACTED_LABEL,
+  RETRACTED_SIMULATED_LABEL,
   SIMULATED_LABEL,
   checkDemoNotes,
+  checkRetractionReason,
   isRelayPlatform,
+  retractionRefusal,
   type AttentionReason,
   type PostTextRecord,
   type PublicationEvent,
+  type PublicationLogEntry,
+  type PublicationLogKind,
   type PublicationRecord,
   type RelayPlatform,
 } from "@/lib/relay/types"
@@ -38,9 +64,13 @@ import {
   buildPackage,
   discardPackage,
   packageFile,
+  packageState,
   packagesRoot,
+  rebuildPackage,
+  stateOfCheck,
   verifyPackage,
 } from "@/server/relay/package"
+import { fileDigest } from "@/server/vera/video"
 import { getSchedule, listSchedules, lockAndCheck } from "@/server/tempo/store"
 import { HttpError, invalid, notFound } from "@/server/tickets/http"
 
@@ -80,6 +110,28 @@ export async function relayInstalled(db: Queryable) {
       "SELECT to_regclass('public.relay_publications') IS NOT NULL AS ok",
     )
   ).rows[0].ok as boolean
+}
+
+/**
+ * Migration 0011 (the log table, `retracted`, rebuilds). A database that
+ * is at 0010 still works read-only and can still prepare, export and
+ * simulate; it just has no log, retractions or rebuilds.
+ */
+export async function relayLogInstalled(db: Queryable) {
+  return (
+    await db.query(
+      "SELECT to_regclass('public.relay_publication_log') IS NOT NULL AS ok",
+    )
+  ).rows[0].ok as boolean
+}
+
+async function requireLog(db: Queryable) {
+  if (!(await relayLogInstalled(db)))
+    throw new HttpError(
+      503,
+      "relay-needs-0011",
+      "This needs database migration 0011_relay_history_recovery, which isn't applied here.",
+    )
 }
 
 function requireWrite(env: Env | undefined) {
@@ -177,9 +229,22 @@ function eventOf(r: Record<string, unknown>): PublicationEvent {
     id: r.id as string,
     revision: r.revision as number,
     kind: r.kind as PublicationEvent["kind"],
-    reason: (r.reason as AttentionReason) ?? null,
+    reason: (r.reason as string) ?? null,
     simulationRef: (r.simulation_ref as string) ?? null,
     details: r.details as Record<string, unknown>,
+    requestId: (r.request_id as string) ?? null,
+    createdAt: iso(r.created_at),
+  }
+}
+
+function logOf(r: Record<string, unknown>): PublicationLogEntry {
+  return {
+    id: r.id as string,
+    kind: r.kind as PublicationLogKind,
+    code: r.code as string,
+    message: r.message as string,
+    details: r.details as Record<string, unknown>,
+    requestId: (r.request_id as string) ?? null,
     createdAt: iso(r.created_at),
   }
 }
@@ -211,6 +276,22 @@ async function history(db: Queryable, id: string) {
       [id],
     )
   ).rows.map(eventOf)
+}
+
+/** Log entries (failed attempts, rebuilds); none before migration 0011. */
+async function logEntries(db: Queryable, id: string) {
+  if (!(await relayLogInstalled(db))) return []
+  return (
+    await db.query(
+      "SELECT * FROM relay_publication_log WHERE publication_id = $1 ORDER BY created_at, id",
+      [id],
+    )
+  ).rows.map(logOf)
+}
+
+/** One timeline: status events and log entries together, newest first. */
+async function timeline(db: Queryable, id: string): Promise<TimelineItem[]> {
+  return mergeTimeline(await history(db, id), await logEntries(db, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -257,8 +338,15 @@ export async function relayOverview(db: Queryable, options: RelayOptions = {}) {
         )
       ).rows.map(publicationOf)
     : []
-  const counts = { prepared: 0, exported: 0, simulated: 0, needs_attention: 0 }
-  const activity: (PublicationEvent & {
+  const counts = {
+    prepared: 0,
+    exported: 0,
+    simulated: 0,
+    needs_attention: 0,
+    retracted: 0,
+  }
+  const logInstalled = installed && (await relayLogInstalled(db))
+  const activity: (TimelineItem & {
     publicationId: string
     platform: RelayPlatform
     channelId: string
@@ -271,19 +359,39 @@ export async function relayOverview(db: Queryable, options: RelayOptions = {}) {
       )
     ).rows)
       counts[r.status as keyof typeof counts] = r.n
-    for (const r of (
-      await db.query(
-        `SELECT e.*, p.platform, p.channel_id, snap.data->'product'->>'name' AS product_name
-           FROM relay_publication_events e
-           JOIN relay_publications p ON p.id = e.publication_id
+    // Recent activity: status events and (from 0011) failed attempts and
+    // rebuilds, newest first.
+    const context = `p.platform, p.channel_id, snap.data->'product'->>'name' AS product_name
+           FROM %T% x
+           JOIN relay_publications p ON p.id = x.publication_id
            JOIN pixel_deliverables d ON d.id = p.deliverable_id
            JOIN pixel_render_jobs j ON j.id = d.render_job_id
            JOIN run_product_snapshots snap ON snap.id = j.snapshot_id
-          ORDER BY e.created_at DESC, e.revision DESC LIMIT 20`,
+          ORDER BY x.created_at DESC LIMIT 20`
+    const recent = (
+      await db.query(
+        `SELECT x.*, ${context.replace("%T%", "relay_publication_events")}`,
       )
-    ).rows)
+    ).rows.map((r) => ({
+      item: eventItem(eventOf(r)),
+      r,
+    }))
+    if (logInstalled)
+      recent.push(
+        ...(
+          await db.query(
+            `SELECT x.*, ${context.replace("%T%", "relay_publication_log")}`,
+          )
+        ).rows.map((r) => ({ item: logItem(logOf(r)), r })),
+      )
+    recent.sort(
+      (a, b) =>
+        Date.parse(b.item.at) - Date.parse(a.item.at) ||
+        (b.item.key < a.item.key ? 1 : -1),
+    )
+    for (const { item, r } of recent.slice(0, 20))
       activity.push({
-        ...eventOf(r),
+        ...item,
         publicationId: r.publication_id,
         platform: r.platform,
         channelId: r.channel_id,
@@ -380,6 +488,14 @@ export async function publicationDetail(
     ).rows[0],
   )
   const check = await verifyPackage(dataRoot, id, record.packageSha256)
+  const files = stateOfCheck(check).state
+  // Rebuilding (DV-007B3): offered whenever the files aren't intact and the
+  // package isn't flagged. The prediction (from the same rules and pin
+  // checks the rebuild itself runs) tells the owner what will happen.
+  const rebuildFacts = await packageFacts(db, raw, dataRoot, files)
+  const rebuildAllowed =
+    files !== "intact" && record.status !== "needs_attention"
+  const verdict = rebuildVerdict(rebuildFacts)
   // Read-only readiness (B2): the same rule the locked gate applies, so the
   // confirmation dialog shows exactly what an export or simulation would
   // check. Nothing is recorded here.
@@ -429,8 +545,181 @@ export async function publicationDetail(
           sha256: string
         }[]) ?? [])
       : [],
+    filesState: files,
+    rebuild: {
+      /** The "Rebuild package" button is offered (demo mode only writes). */
+      available: rebuildAllowed,
+      /** What an attempt would do right now. */
+      outcome:
+        verdict.action === "rebuild"
+          ? ("rebuild" as const)
+          : verdict.action === "unrecoverable"
+            ? ("unrecoverable" as const)
+            : ("none" as const),
+      problems: verdict.action === "unrecoverable" ? verdict.problems : [],
+    },
+    retraction: { refusal: retractionRefusal(record.status) },
     history: await history(db, id),
+    timeline: await timeline(db, id),
   }
+}
+
+// ---------------------------------------------------------------------------
+// Rebuilding after a restore (DV-007B3)
+// ---------------------------------------------------------------------------
+
+type Row = Record<string, unknown>
+
+/** The manifest inputs recorded when the package was prepared, if any. */
+async function preparationRecord(
+  db: Queryable,
+  id: string,
+): Promise<ManifestRecord | null> {
+  const r = (
+    await db.query(
+      "SELECT details FROM relay_publication_events WHERE publication_id = $1 AND kind = 'prepared' AND revision = 1",
+      [id],
+    )
+  ).rows[0]
+  return r ? manifestRecordOf(r.details) : null
+}
+
+/**
+ * Pins that no longer verify: the Pixel MP4 (version, SHA-256 and the file's
+ * actual bytes), the Vera review, the approval decision, the post-text
+ * checksum and the schedule revision. Read-only; the rebuild itself runs it
+ * under the same locks as the other writes.
+ */
+async function rebuildPinProblems(
+  db: Queryable,
+  pub: Row,
+  dataRoot: string,
+): Promise<string[]> {
+  const problems: string[] = []
+  const { d, file } = await deliverableFile(
+    db,
+    pub.deliverable_id as string,
+    dataRoot,
+  )
+  if (
+    !d ||
+    d.sha256 !== pub.deliverable_sha256 ||
+    d.deliverable_version !== pub.deliverable_version
+  )
+    problems.push(
+      "The approved video no longer matches this package (version or checksum).",
+    )
+  else if (!file) problems.push("The approved MP4 is missing.")
+  else if ((await fileDigest(file.path)) !== pub.deliverable_sha256)
+    problems.push("The approved MP4's contents no longer match its SHA-256.")
+  const review = (
+    await db.query(
+      "SELECT review_version, checksum FROM vera_reviews WHERE id = $1",
+      [pub.review_id],
+    )
+  ).rows[0]
+  if (
+    !review ||
+    review.checksum !== pub.review_checksum ||
+    review.review_version !== pub.review_version
+  )
+    problems.push("The Vera review this package pins no longer verifies.")
+  const decision = (
+    await db.query(
+      "SELECT deliverable_sha256, review_id FROM approval_decisions WHERE id = $1",
+      [pub.decision_id],
+    )
+  ).rows[0]
+  if (
+    !decision ||
+    decision.deliverable_sha256 !== pub.deliverable_sha256 ||
+    decision.review_id !== pub.review_id
+  )
+    problems.push("The approval decision this package pins no longer verifies.")
+  const text = (
+    await db.query(
+      "SELECT version, body, checksum FROM relay_post_texts WHERE id = $1",
+      [pub.post_text_id],
+    )
+  ).rows[0]
+  if (
+    !text ||
+    sha256(text.body) !== text.checksum ||
+    text.checksum !== pub.post_text_checksum ||
+    text.version !== pub.post_text_version
+  )
+    problems.push("The post text this package pins no longer verifies.")
+  const s = (
+    await db.query("SELECT * FROM tempo_schedules WHERE id = $1", [
+      pub.schedule_id,
+    ])
+  ).rows[0]
+  const open = pub.status === "prepared" || pub.status === "exported"
+  if (!s) problems.push("The schedule this package pins no longer exists.")
+  else if (open) {
+    if (
+      s.status !== "scheduled" ||
+      s.invalidated_at ||
+      s.revision !== pub.schedule_revision
+    )
+      problems.push("The schedule changed since this package was prepared.")
+  } else {
+    const recorded = (
+      await db.query(
+        "SELECT 1 FROM tempo_schedule_events WHERE schedule_id = $1 AND revision = $2",
+        [pub.schedule_id, pub.schedule_revision],
+      )
+    ).rows[0]
+    if (!recorded || s.revision < (pub.schedule_revision as number))
+      problems.push("The schedule revision this package pins isn't recorded.")
+  }
+  return problems
+}
+
+/** The facts the rebuild rules decide from (pin checks only when needed). */
+async function packageFacts(
+  db: Queryable,
+  pub: Row,
+  dataRoot: string,
+  files: FilesState,
+): Promise<RebuildFacts> {
+  const record = await preparationRecord(db, pub.id as string)
+  const needsPins = files !== "intact" && pub.status !== "needs_attention"
+  return {
+    id: pub.id as string,
+    status: pub.status as RebuildFacts["status"],
+    files,
+    hasPreparationRecord: record !== null,
+    pinProblems: needsPins ? await rebuildPinProblems(db, pub, dataRoot) : [],
+  }
+}
+
+/**
+ * What a rebuild of every package would do, without doing any of it: the
+ * dry run behind `yarn relay:rebuild`. Read-only.
+ */
+export async function rebuildDryRun(db: Queryable, dataRoot: string) {
+  if (!(await relayInstalled(db)))
+    return {
+      installed: false as const,
+      plan: planRebuild([]),
+      products: {} as Record<string, string>,
+    }
+  const rows = (
+    await db.query(`${PUBLICATION_SELECT} ORDER BY p.created_at, p.id`)
+  ).rows
+  const facts: RebuildFacts[] = []
+  const products: Record<string, string> = {}
+  for (const row of rows) {
+    const state = await packageState(
+      dataRoot,
+      row.id as string,
+      row.package_sha256 as string,
+    )
+    facts.push(await packageFacts(db, row, dataRoot, state.state))
+    products[row.id as string] = row.display_product_name as string
+  }
+  return { installed: true as const, plan: planRebuild(facts), products }
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +798,32 @@ export async function savePostText(
   })
 }
 
+/**
+ * A request ID answered by the log (a failed simulation or a rebuild):
+ * the same request replays what was logged; the same ID with a different
+ * payload is refused. Request IDs share one namespace across events and
+ * the log.
+ */
+async function replayLogged(
+  c: Client,
+  requestId: string,
+  hash: string,
+): Promise<PublicationLogEntry | null> {
+  if (!(await relayLogInstalled(c))) return null
+  const prior = (
+    await c.query("SELECT * FROM relay_publication_log WHERE request_id = $1", [
+      requestId,
+    ])
+  ).rows[0]
+  if (!prior) return null
+  if (prior.request_hash !== hash)
+    conflict(
+      "request-reused",
+      "This request ID was already used for a different Relay request.",
+    )
+  return logOf(prior)
+}
+
 async function replayPublication(c: Client, requestId: string, hash: string) {
   const prior = (
     await c.query(
@@ -516,7 +831,15 @@ async function replayPublication(c: Client, requestId: string, hash: string) {
       [requestId],
     )
   ).rows[0]
-  if (!prior) return null
+  if (!prior) {
+    // A log entry with this ID means it was used for another operation.
+    if (await replayLogged(c, requestId, hash))
+      conflict(
+        "request-reused",
+        "This request ID was already used for a different Relay request.",
+      )
+    return null
+  }
   if (prior.request_hash !== hash)
     conflict(
       "request-reused",
@@ -539,8 +862,42 @@ async function lockSchedule(c: Client, id: string) {
   return row
 }
 
+/**
+ * The same locks as every other Relay write, in the same order (request
+ * lock → ticket row → Pixel and Vera advisory locks → schedule row →
+ * publication row), without re-running the live eligibility checks: for
+ * writes that need only the package itself (retract, rebuild).
+ */
+async function lockPackage(c: Client, id: string) {
+  const first = (
+    await c.query(
+      "SELECT deliverable_id, schedule_id FROM relay_publications WHERE id = $1",
+      [id],
+    )
+  ).rows[0]
+  if (!first) throw notFound("That Relay package doesn't exist.")
+  const d = (
+    await c.query(
+      "SELECT ticket_id, product_id FROM pixel_deliverables WHERE id = $1",
+      [first.deliverable_id],
+    )
+  ).rows[0]
+  await c.query("SELECT id FROM affiliate_tickets WHERE id = $1 FOR UPDATE", [
+    d.ticket_id,
+  ])
+  await advisory(c, `pixel-deliverable:${d.product_id}`)
+  await advisory(c, `vera-review:${first.deliverable_id}`)
+  const schedule = await lockSchedule(c, first.schedule_id)
+  const pub = (
+    await c.query("SELECT * FROM relay_publications WHERE id = $1 FOR UPDATE", [
+      id,
+    ])
+  ).rows[0]
+  return { schedule, pub: pub as Row }
+}
+
 async function deliverableFile(
-  c: Client,
+  c: Queryable,
   deliverableId: string,
   dataRoot: string,
 ) {
@@ -550,9 +907,11 @@ async function deliverableFile(
       [deliverableId],
     )
   ).rows[0]
-  const file = await ticketRenderStorage(dataRoot)
-    .resolveCompletedOutput(d.pixel_job_id)
-    .catch(() => null)
+  const file = d
+    ? await ticketRenderStorage(dataRoot)
+        .resolveCompletedOutput(d.pixel_job_id)
+        .catch(() => null)
+    : null
   return { d, file }
 }
 
@@ -675,29 +1034,30 @@ export async function preparePublication(
       if (!file) conflict("media-missing", "The approved MP4 is missing.")
       const affiliateUrl = live.candidate.snapshot.product.affiliateUrl
       const id = randomUUID()
-      const manifest = {
-        format: "deskverse-relay-package",
-        formatVersion: 1,
-        demo: true,
-        notice: `DEMO package for a simulated channel (${MOCK_ACCOUNT_LABEL}). Preparing or downloading it is not publishing.`,
+      const quotaDate = (
+        s.quota_date instanceof Date
+          ? s.quota_date.toISOString()
+          : String(s.quota_date)
+      ).slice(0, 10)
+      const preparedAt = now.toISOString()
+      // Pure function of its inputs: a rebuild after a restore calls it
+      // again with the same recorded inputs and must get the same bytes.
+      const manifest = buildManifest({
         publicationId: id,
-        preparedAt: now.toISOString(),
+        preparedAt,
         channel: {
           id: channel.id,
           provider: channel.provider,
           displayName: channel.displayName,
           connectionMode: channel.connectionMode,
         },
-        platform: s.platform,
+        platform: s.platform as RelayPlatform,
         schedule: {
           id: s.id,
           revision: s.revision,
           scheduledAt: (s.scheduled_at as Date).toISOString(),
           ownerTimeZone: s.owner_time_zone,
-          quotaDate: (s.quota_date instanceof Date
-            ? s.quota_date.toISOString()
-            : String(s.quota_date)
-          ).slice(0, 10),
+          quotaDate,
         },
         ticket: {
           id: s.ticket_id,
@@ -719,22 +1079,15 @@ export async function preparePublication(
           version: s.review_version,
           checksum: s.review_checksum,
         },
-        decision: { id: s.decision_id },
+        decisionId: s.decision_id,
         postText: {
           id: text.id,
           version: text.version,
           checksum: text.checksum,
           disclosure: text.disclosure,
         },
-        affiliate: {
-          url: affiliateUrl,
-          placement: LINK_PLACEMENT[s.platform as RelayPlatform].text,
-          placementVerified:
-            LINK_PLACEMENT[s.platform as RelayPlatform].verified,
-        },
-        videoDisclosure:
-          "The video shows Pixel's affiliate disclosure on every scene.",
-      }
+        affiliateUrl,
+      })
       const pkg = await buildPackage(dataRoot, {
         publicationId: id,
         manifest,
@@ -786,6 +1139,12 @@ export async function preparePublication(
             {
               early: (s.scheduled_at as Date).getTime() > now.getTime(),
               manifestSha256: pkg.manifestSha256,
+              // What a rebuild needs that isn't pinned elsewhere (0011+).
+              manifestInputs: {
+                preparedAt,
+                ownerTimeZone: s.owner_time_zone as string,
+                quotaDate,
+              },
             },
             requestId,
             hash,
@@ -846,6 +1205,11 @@ async function gate(
     )
   if (pub.status === "simulated")
     conflict("already-simulated", "This package was already simulated.")
+  if (pub.status === "retracted")
+    conflict(
+      "package-retracted",
+      "This package was retracted; it can't be exported or simulated.",
+    )
   const reason = attentionReasonFor(s, live, pub)
   if (reason) return { ok: false, pub, reason }
   if (!(await postTextIntact(c, pub)))
@@ -901,6 +1265,7 @@ async function markAttention(
   c: Client,
   pub: Record<string, unknown>,
   reason: AttentionReason,
+  source = "relay-check",
 ) {
   const revision = (pub.revision as number) + 1
   await c.query(
@@ -910,7 +1275,7 @@ async function markAttention(
   await c.query(
     `INSERT INTO relay_publication_events (publication_id, revision, kind, reason, details)
      VALUES ($1, $2, 'needs_attention', $3, $4)`,
-    [pub.id, revision, reason, { source: "relay-check" }],
+    [pub.id, revision, reason, { source }],
   )
 }
 
@@ -932,6 +1297,8 @@ const reasonText = (reason: AttentionReason) =>
     not_eligible: "the video is no longer eligible.",
     media_mismatch: "the approved MP4 is missing or changed.",
     package_mismatch: "a package file is missing or changed.",
+    package_unrecoverable:
+      "the package files are gone and can't be rebuilt byte for byte.",
   })[reason]
 
 /** Shared body of export and simulate: check, then transition. */
@@ -974,6 +1341,10 @@ async function act(
   const outcome = await transaction(pool, async (c) => {
     await advisory(c, `relay-request:${requestId}`)
     const hash = sha256(canonicalJson({ op, b }))
+    // The same failed simulation request replays its logged failure.
+    const failedBefore = await replayLogged(c, requestId, hash)
+    if (failedBefore)
+      return { ok: false as const, failure: failedBefore, replayed: true }
     const replay = await replayPublication(c, requestId, hash)
     if (replay) return { ok: true as const, result: replay }
     const g = await gate(c, id, dataRoot, expected)
@@ -1022,20 +1393,45 @@ async function act(
         "Only a demo package on a mock channel can be simulated.",
       )
     const dir = path.join(packagesRoot(dataRoot), id)
-    const result = await adapterFor(channel!).publish(
-      {
-        publicationId: id,
-        platform: pub.platform as RelayPlatform,
-        channel: channel!,
-        manifestSha256: pub.package_sha256 as string,
-        files: {
-          video: path.join(dir, "video.mp4"),
-          postText: path.join(dir, "post.txt"),
-          manifest: path.join(dir, "manifest.json"),
+    let result
+    try {
+      result = await adapterFor(channel!).publish(
+        {
+          publicationId: id,
+          platform: pub.platform as RelayPlatform,
+          channel: channel!,
+          manifestSha256: pub.package_sha256 as string,
+          files: {
+            video: path.join(dir, "video.mp4"),
+            postText: path.join(dir, "post.txt"),
+            manifest: path.join(dir, "manifest.json"),
+          },
         },
-      },
-      { demoFailure: b.demoFailure === true },
-    )
+        { demoFailure: b.demoFailure === true },
+      )
+    } catch (error) {
+      // A failed attempt is persisted (DV-007B3) in the append-only log,
+      // not the event history: the package stays exported at the same
+      // revision and the owner can retry. Without migration 0011 there is
+      // no log, and the failure rolls back as in DV-007B2.
+      if (!(error instanceof PublishFailure) || !(await relayLogInstalled(c)))
+        throw error
+      const logged = await logEntry(c, {
+        publicationId: id,
+        kind: "simulation_failed",
+        code: "simulation-failed",
+        message: error.message,
+        details: {
+          revision: pub.revision,
+          channelId: pub.channel_id,
+          adapter: "mock",
+          demo: true,
+        },
+        requestId,
+        hash,
+      })
+      return { ok: false as const, failure: logged, replayed: false }
+    }
     await c.query(
       "UPDATE relay_publications SET status = 'simulated', simulation_ref = $2, revision = $3 WHERE id = $1",
       [id, result.reference, revision],
@@ -1070,8 +1466,57 @@ async function act(
     }
   })
   // A failed check is committed first (it is permanent), then reported.
-  if (!outcome.ok) attentionError(outcome.reason)
-  return outcome.result
+  if (!outcome.ok) {
+    const o = outcome as {
+      failure?: PublicationLogEntry
+      reason?: AttentionReason
+    }
+    if (o.failure) throw simulationFailed(o.failure)
+    attentionError(o.reason!)
+  }
+  return (outcome as Extract<typeof outcome, { ok: true }>).result
+}
+
+/** The safe-to-retry error for a (logged) failed simulation attempt. */
+function simulationFailed(failure: PublicationLogEntry) {
+  return new HttpError(
+    502,
+    "simulation-failed",
+    `${failure.message} The failed attempt is in this package's history; it is still exported, so you can retry.`,
+  )
+}
+
+interface LogInput {
+  publicationId: string
+  kind: PublicationLogKind
+  code: string
+  message: string
+  details: Record<string, unknown>
+  requestId: string | null
+  hash: string | null
+}
+
+/** Appends one entry to the Relay log (migration 0011). Never changes status. */
+async function logEntry(
+  c: Client,
+  input: LogInput,
+): Promise<PublicationLogEntry> {
+  const row = (
+    await c.query(
+      `INSERT INTO relay_publication_log (publication_id, kind, code, message, details, request_id, request_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [
+        input.publicationId,
+        input.kind,
+        input.code,
+        [...input.message].slice(0, 500).join(""),
+        input.details,
+        input.requestId,
+        input.hash,
+      ],
+    )
+  ).rows[0]
+  return logOf(row)
 }
 
 /**
@@ -1088,11 +1533,12 @@ async function actReportingFailure(
   try {
     return await act(pool, value, dataRoot, op)
   } catch (error) {
+    // Only without migration 0011 (nothing logged, rolled back as in B2).
     if (error instanceof PublishFailure)
       throw new HttpError(
         502,
         "simulation-failed",
-        `${error.message} The package is still exported; you can retry.`,
+        `${error.message} Nothing was recorded; the package is still exported, so you can retry.`,
       )
     throw error
   }
@@ -1144,7 +1590,11 @@ export async function checkPublication(
       await c.query("SELECT status FROM relay_publications WHERE id = $1", [id])
     ).rows[0]
     if (!pub) throw notFound("That Relay package doesn't exist.")
-    if (pub.status === "needs_attention" || pub.status === "simulated")
+    if (
+      pub.status === "needs_attention" ||
+      pub.status === "simulated" ||
+      pub.status === "retracted"
+    )
       return { ok: true as const }
     const g = await gate(c, id, dataRoot, null)
     if (!g.ok) {
@@ -1179,6 +1629,13 @@ export async function packageDownload(
       "package-needs-attention",
       "This package needs attention; its files can't be downloaded.",
     )
+  // A retracted package's files may stay on disk, but they're never served.
+  if (pub.status === "retracted")
+    throw new HttpError(
+      409,
+      "package-retracted",
+      "This package was retracted; its files can't be downloaded.",
+    )
   const check = await verifyPackage(dataRoot, id, pub.packageSha256)
   if (!check.ok)
     throw new HttpError(
@@ -1187,4 +1644,439 @@ export async function packageDownload(
       "A package file is missing or changed. Run Check to record it.",
     )
   return packageFile(dataRoot, id, name)
+}
+
+// ---------------------------------------------------------------------------
+// Retraction (DV-007B3, demo mode only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Retracts a package: a new, final status for a package the owner no longer
+ * wants. Allowed from prepared, exported or simulated; refused from
+ * needs_attention and retracted. Needs the owner's reason (plain text,
+ * 1–500 characters, no links) and an explicit confirmation, a request ID
+ * and the revision the owner saw. Runs under the same locks as the other
+ * writes. The Tempo schedule isn't touched, and nothing was ever published,
+ * so there is nothing to take down.
+ */
+export async function retractPublication(
+  pool: pg.Pool,
+  value: unknown,
+  options: RelayOptions = {},
+) {
+  requireWrite(options.env)
+  await requireInstalled(pool)
+  await requireLog(pool)
+  const b = fields(value, [
+    "requestId",
+    "publicationId",
+    "expectedRevision",
+    "reason",
+    "confirmed",
+  ])
+  const requestId = uuid(b.requestId, "requestId")
+  const id = uuid(b.publicationId, "publicationId")
+  const expected = revisionOf(b.expectedRevision, "expectedRevision")
+  if (b.confirmed !== true)
+    throw invalid(
+      [{ path: "confirmed", message: "Confirm the retraction." }],
+      "Confirm that you want to retract this package before recording it.",
+    )
+  const checked = checkRetractionReason(b.reason)
+  if (!checked.ok)
+    throw invalid(
+      [{ path: "reason", message: checked.problem }],
+      checked.problem,
+    )
+  return transaction(pool, async (c) => {
+    await advisory(c, `relay-request:${requestId}`)
+    const hash = sha256(canonicalJson({ op: "retract", b }))
+    const replay = await replayPublication(c, requestId, hash)
+    if (replay) return replay
+    const { pub } = await lockPackage(c, id)
+    if (pub.revision !== expected)
+      conflict(
+        "stale-package",
+        "This package changed since this page loaded. Reload it first.",
+      )
+    const refusal = retractionRefusal(pub.status as PublicationRecord["status"])
+    if (refusal)
+      conflict(
+        pub.status === "retracted"
+          ? "already-retracted"
+          : "package-needs-attention",
+        refusal,
+      )
+    const revision = (pub.revision as number) + 1
+    const wasSimulated = pub.status === "simulated"
+    await c.query(
+      "UPDATE relay_publications SET status = 'retracted', revision = $2 WHERE id = $1",
+      [id, revision],
+    )
+    const ev = (
+      await c.query(
+        `INSERT INTO relay_publication_events (publication_id, revision, kind, reason, details, request_id, request_hash)
+         VALUES ($1, $2, 'retracted', $3, $4, $5, $6) RETURNING *`,
+        [
+          id,
+          revision,
+          checked.reason,
+          {
+            from: pub.status,
+            label: wasSimulated ? RETRACTED_SIMULATED_LABEL : RETRACTED_LABEL,
+            ownerConfirmed: true,
+            ...(wasSimulated ? { simulationRef: pub.simulation_ref } : {}),
+            note: "Nothing was ever published. The Tempo schedule is unchanged.",
+          },
+          requestId,
+          hash,
+        ],
+      )
+    ).rows[0]
+    return {
+      publication: publicationOf(await publicationRow(c, id)),
+      event: eventOf(ev),
+      replayed: false,
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Rebuilding package files after a restore (DV-007B3, demo mode only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Tries to rebuild one package's files. Returns the problems that stopped
+ * it (empty when the files were rebuilt byte for byte). Runs under the
+ * package locks; touches the disk only when every pin verified, and
+ * replaces the folder only if the rebuilt manifest checksum equals the
+ * recorded one.
+ */
+async function attemptRebuild(
+  c: Client,
+  pub: Row,
+  dataRoot: string,
+): Promise<{ problems: string[]; manifestSha256?: string; bytes?: number }> {
+  const record = await preparationRecord(c, pub.id as string)
+  if (!record) return { problems: [NO_PREPARATION_RECORD] }
+  const pins = await rebuildPinProblems(c, pub, dataRoot)
+  const channel = channelById(pub.channel_id as string)
+  if (!channel) pins.push("The channel this package pins doesn't exist.")
+  if (pins.length) return { problems: pins }
+  const src = (
+    await c.query(
+      `SELECT t.number AS ticket_number, snap.data->'ticket'->>'title' AS ticket_title,
+              snap.data->'product'->>'name' AS product_name, d.byte_size
+         FROM relay_publications p
+         JOIN affiliate_tickets t ON t.id = p.ticket_id
+         JOIN pixel_deliverables d ON d.id = p.deliverable_id
+         JOIN pixel_render_jobs j ON j.id = d.render_job_id
+         JOIN run_product_snapshots snap ON snap.id = j.snapshot_id
+        WHERE p.id = $1`,
+      [pub.id],
+    )
+  ).rows[0]
+  const text = (
+    await c.query("SELECT * FROM relay_post_texts WHERE id = $1", [
+      pub.post_text_id,
+    ])
+  ).rows[0]
+  const { file } = await deliverableFile(
+    c,
+    pub.deliverable_id as string,
+    dataRoot,
+  )
+  const manifest = buildManifest({
+    publicationId: pub.id as string,
+    preparedAt: record.preparedAt,
+    channel: {
+      id: channel!.id,
+      provider: channel!.provider,
+      displayName: channel!.displayName,
+      connectionMode: channel!.connectionMode,
+    },
+    platform: pub.platform as RelayPlatform,
+    schedule: {
+      id: pub.schedule_id as string,
+      revision: pub.schedule_revision as number,
+      scheduledAt: (pub.scheduled_at as Date).toISOString(),
+      ownerTimeZone: record.ownerTimeZone,
+      quotaDate: record.quotaDate,
+    },
+    ticket: {
+      id: pub.ticket_id as string,
+      number: src.ticket_number,
+      title: src.ticket_title,
+    },
+    product: { id: pub.product_id as string, name: src.product_name },
+    deliverable: {
+      id: pub.deliverable_id as string,
+      version: pub.deliverable_version as number,
+      sha256: pub.deliverable_sha256 as string,
+      bytes: Number(src.byte_size),
+    },
+    review: {
+      id: pub.review_id as string,
+      version: pub.review_version as number,
+      checksum: pub.review_checksum as string,
+    },
+    decisionId: pub.decision_id as string,
+    postText: {
+      id: text.id,
+      version: text.version,
+      checksum: text.checksum,
+      disclosure: text.disclosure,
+    },
+    affiliateUrl: pub.affiliate_url as string,
+  })
+  try {
+    const built = await rebuildPackage(
+      dataRoot,
+      {
+        publicationId: pub.id as string,
+        manifest,
+        mp4Path: file!.path,
+        mp4Sha256: pub.deliverable_sha256 as string,
+        mp4Bytes: Number(src.byte_size),
+        postText: text.body,
+      },
+      pub.package_sha256 as string,
+    )
+    return {
+      problems: [],
+      manifestSha256: built.manifestSha256,
+      bytes: built.bytes,
+    }
+  } catch (error) {
+    if (error instanceof PackageError) return { problems: [error.message] }
+    throw error
+  }
+}
+
+function rebuildFailed(log: PublicationLogEntry) {
+  return new HttpError(
+    409,
+    "package-unrecoverable",
+    `${log.message}${log.details.flagged ? " The package now needs attention." : ""}`,
+  )
+}
+
+/**
+ * Rebuilds a package whose files are missing or damaged (for example after
+ * restoring a backup: package files aren't backed up). Byte-identical or
+ * nothing: every pin must still verify and the rebuilt manifest must
+ * reproduce the recorded `package_sha256`.
+ *
+ * - Success: a `package_rebuilt` log entry; the status is unchanged.
+ * - Failure: a `package_rebuild_failed` log entry (committed), and an open
+ *   package (prepared or exported) moves to needs_attention with reason
+ *   `package_unrecoverable` through the normal event path. Simulated and
+ *   retracted packages are never moved by a rebuild; they're only logged.
+ */
+export async function rebuildPublication(
+  pool: pg.Pool,
+  value: unknown,
+  dataRoot: string,
+  options: RelayOptions = {},
+) {
+  requireWrite(options.env)
+  await requireInstalled(pool)
+  await requireLog(pool)
+  const b = fields(value, ["requestId", "publicationId"])
+  const requestId = uuid(b.requestId, "requestId")
+  const id = uuid(b.publicationId, "publicationId")
+  const outcome = await transaction(pool, async (c) => {
+    await advisory(c, `relay-request:${requestId}`)
+    const hash = sha256(canonicalJson({ op: "rebuild", b }))
+    const prior = await replayLogged(c, requestId, hash)
+    if (prior)
+      return {
+        ok: prior.kind === "package_rebuilt",
+        log: prior,
+        replayed: true,
+      }
+    await replayPublication(c, requestId, hash)
+    const { pub } = await lockPackage(c, id)
+    if (pub.status === "needs_attention")
+      conflict(
+        "package-needs-attention",
+        "This package needs attention and can't be rebuilt: rebuilding doesn't clear that. Prepare a new package after fixing the cause.",
+      )
+    const state = await packageState(dataRoot, id, pub.package_sha256 as string)
+    if (state.state === "intact")
+      conflict(
+        "nothing-to-rebuild",
+        "The package files are intact; there is nothing to rebuild.",
+      )
+    const result = await attemptRebuild(c, pub, dataRoot)
+    if (result.problems.length === 0) {
+      const log = await logEntry(c, {
+        publicationId: id,
+        kind: "package_rebuilt",
+        code: "package-rebuilt",
+        message: "The package files were rebuilt byte for byte.",
+        details: {
+          status: pub.status,
+          manifestSha256: result.manifestSha256,
+          bytes: result.bytes,
+          previously: state.state,
+        },
+        requestId,
+        hash,
+      })
+      return { ok: true, log, replayed: false }
+    }
+    const open = pub.status === "prepared" || pub.status === "exported"
+    const log = await logEntry(c, {
+      publicationId: id,
+      kind: "package_rebuild_failed",
+      code: "package-unrecoverable",
+      message: `The package can't be rebuilt byte for byte: ${result.problems[0]}${result.problems.length > 1 ? ` (and ${result.problems.length - 1} more)` : ""}`,
+      details: {
+        status: pub.status,
+        problems: result.problems.slice(0, 10),
+        flagged: open,
+      },
+      requestId,
+      hash,
+    })
+    // An open package whose files are gone for good can never be exported
+    // or simulated again; it is flagged through the normal event path.
+    if (open)
+      await markAttention(c, pub, "package_unrecoverable", "relay-rebuild")
+    return { ok: false, log, replayed: false }
+  })
+  if (!outcome.ok) throw rebuildFailed(outcome.log)
+  return {
+    publication: publicationOf(await publicationRow(pool, id)),
+    log: outcome.log,
+    rebuilt: true as const,
+    replayed: outcome.replayed,
+  }
+}
+
+export interface RebuildReport {
+  id: string
+  product: string
+  status: PublicationRecord["status"]
+  result: "rebuilt" | "failed" | "skipped"
+  message: string
+}
+
+/**
+ * `yarn relay:rebuild --apply`: attempts every package whose files aren't
+ * intact (and that isn't flagged). Each attempt is its own request, logged
+ * like a click on "Rebuild package".
+ */
+export async function rebuildAll(
+  pool: pg.Pool,
+  dataRoot: string,
+  options: RelayOptions = {},
+): Promise<RebuildReport[]> {
+  requireWrite(options.env)
+  const { plan, products } = await rebuildDryRun(pool, dataRoot)
+  const reports: RebuildReport[] = []
+  for (const e of plan.entries) {
+    const base = { id: e.id, product: products[e.id], status: e.status }
+    if (e.verdict.action === "skip") {
+      reports.push({
+        ...base,
+        result: "skipped",
+        message:
+          e.verdict.reason === "intact"
+            ? "files intact"
+            : "needs attention: rebuilding can't clear it",
+      })
+      continue
+    }
+    try {
+      await rebuildPublication(
+        pool,
+        { requestId: randomUUID(), publicationId: e.id },
+        dataRoot,
+        options,
+      )
+      reports.push({
+        ...base,
+        result: "rebuilt",
+        message: "rebuilt byte for byte",
+      })
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error
+      reports.push({ ...base, result: "failed", message: error.message })
+    }
+  }
+  return reports
+}
+
+// ---------------------------------------------------------------------------
+// History list (read-only)
+// ---------------------------------------------------------------------------
+
+export interface HistoryItem extends PublicationRecord {
+  /** Failed simulation attempts and rebuilds logged for this package. */
+  failedAttempts: number
+  rebuilds: number
+}
+
+/**
+ * Every package, newest first, with filters (status, channel, platform, the
+ * date range it was prepared in — UTC dates, inclusive — and a text search
+ * over ticket number, ticket title and product) and the Approval Inbox's
+ * pagination: 20 per page, one extra row says whether there's more.
+ */
+export async function listPublications(
+  db: Queryable,
+  filters: HistoryFilters,
+  offset: number,
+  options: RelayOptions = {},
+) {
+  const mode = relayMode(options.env)
+  const installed = await relayInstalled(db)
+  if (!installed)
+    return {
+      mode,
+      installed,
+      logInstalled: false,
+      items: [] as HistoryItem[],
+      hasMore: false,
+    }
+  const logInstalled = await relayLogInstalled(db)
+  const counts = logInstalled
+    ? `, (SELECT count(*) FROM relay_publication_log l WHERE l.publication_id = p.id AND l.kind = 'simulation_failed')::int AS failed_attempts,
+       (SELECT count(*) FROM relay_publication_log l WHERE l.publication_id = p.id AND l.kind IN ('package_rebuilt', 'package_rebuild_failed'))::int AS rebuilds`
+    : ", 0 AS failed_attempts, 0 AS rebuilds"
+  const rows = (
+    await db.query(
+      `${PUBLICATION_SELECT.replace("FROM relay_publications p", `${counts}\n  FROM relay_publications p`)}
+        WHERE ($1 = '' OR p.status = $1)
+          AND ($2 = '' OR p.channel_id = $2)
+          AND ($3 = '' OR p.platform = $3)
+          AND ($4 = '' OR p.created_at >= ($4::date)::timestamp AT TIME ZONE 'UTC')
+          AND ($5 = '' OR p.created_at < (($5::date + 1)::timestamp AT TIME ZONE 'UTC'))
+          AND ($6 = '' OR strpos(lower('AFT-' || lpad(t.number::text, greatest(4, length(t.number::text)), '0') || ' ' ||
+                t.number::text || ' ' || t.title || ' ' || (snap.data->'product'->>'name')), lower($6)) > 0)
+        ORDER BY p.created_at DESC, p.id DESC LIMIT ${HISTORY_PAGE_SIZE + 1} OFFSET $7`,
+      [
+        filters.status,
+        filters.channel,
+        filters.platform,
+        filters.from,
+        filters.to,
+        filters.search,
+        offset,
+      ],
+    )
+  ).rows
+  return {
+    mode,
+    installed,
+    logInstalled,
+    items: rows.slice(0, HISTORY_PAGE_SIZE).map((r): HistoryItem => ({
+      ...publicationOf(r),
+      failedAttempts: r.failed_attempts as number,
+      rebuilds: r.rebuilds as number,
+    })),
+    hasMore: rows.length > HISTORY_PAGE_SIZE,
+  }
 }
