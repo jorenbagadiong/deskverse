@@ -1955,15 +1955,15 @@ export const relayPublications = pgTable(
     ),
     check(
       "relay_publications_status_check",
-      sql`${t.status} IN ('prepared', 'exported', 'simulated', 'needs_attention')`,
+      sql`${t.status} IN ('prepared', 'exported', 'simulated', 'needs_attention', 'retracted')`,
     ),
     check(
       "relay_publications_attention_check",
-      sql`(${t.status} = 'needs_attention') = (${t.attentionReason} IS NOT NULL) AND (${t.attentionReason} IS NULL OR ${t.attentionReason} IN ('schedule_changed', 'schedule_invalidated', 'schedule_cancelled', 'schedule_superseded', 'approval_changed', 'not_eligible', 'media_mismatch', 'package_mismatch'))`,
+      sql`(${t.status} = 'needs_attention') = (${t.attentionReason} IS NOT NULL) AND (${t.attentionReason} IS NULL OR ${t.attentionReason} IN ('schedule_changed', 'schedule_invalidated', 'schedule_cancelled', 'schedule_superseded', 'approval_changed', 'not_eligible', 'media_mismatch', 'package_mismatch', 'package_unrecoverable'))`,
     ),
     check(
       "relay_publications_simulation_check",
-      sql`(${t.status} = 'simulated') = (${t.simulationRef} IS NOT NULL) AND (${t.simulationRef} IS NULL OR (${t.isDemo} AND ${t.simulationRef} ~ '^DEMO-SIM-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))`,
+      sql`(${t.status} <> 'simulated' OR ${t.simulationRef} IS NOT NULL) AND (${t.simulationRef} IS NULL OR (${t.status} IN ('simulated', 'retracted') AND ${t.isDemo} AND ${t.simulationRef} ~ '^DEMO-SIM-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))`,
     ),
     check(
       "relay_publications_hash_check",
@@ -2008,11 +2008,11 @@ export const relayPublicationEvents = pgTable(
     ),
     check(
       "relay_publication_events_kind_check",
-      sql`${t.kind} IN ('prepared', 'exported', 'simulated', 'needs_attention')`,
+      sql`${t.kind} IN ('prepared', 'exported', 'simulated', 'needs_attention', 'retracted')`,
     ),
     check(
       "relay_publication_events_reason_check",
-      sql`(${t.kind} = 'needs_attention') = (${t.reason} IS NOT NULL)`,
+      sql`(${t.kind} IN ('needs_attention', 'retracted')) = (${t.reason} IS NOT NULL) AND (${t.kind} <> 'retracted' OR char_length(${t.reason}) BETWEEN 1 AND 500)`,
     ),
     check(
       "relay_publication_events_simulation_check",
@@ -2020,10 +2020,65 @@ export const relayPublicationEvents = pgTable(
     ),
     check(
       "relay_publication_events_request_check",
-      sql`(${t.requestId} IS NULL) = (${t.requestHash} IS NULL) AND (${t.requestHash} IS NULL OR ${t.requestHash} ~ '^[0-9a-f]{64}$') AND ((${t.kind} IN ('prepared', 'exported', 'simulated')) = (${t.requestId} IS NOT NULL))`,
+      sql`(${t.requestId} IS NULL) = (${t.requestHash} IS NULL) AND (${t.requestHash} IS NULL OR ${t.requestHash} ~ '^[0-9a-f]{64}$') AND ((${t.kind} IN ('prepared', 'exported', 'simulated', 'retracted')) = (${t.requestId} IS NOT NULL))`,
     ),
     check(
       "relay_publication_events_details_check",
+      sql`jsonb_typeof(${t.details}) = 'object' AND pg_column_size(${t.details}) <= 8192`,
+    ),
+  ],
+)
+
+/**
+ * Relay's append-only log of things that happen to a package without
+ * changing its status (DV-007B3, migration 0011): failed simulation
+ * attempts, and package rebuilds after a restore (done or failed). Kept
+ * apart from relay_publication_events on purpose: the events table has one
+ * event per status revision, and none of these change status or revision.
+ */
+export const relayPublicationLog = pgTable(
+  "relay_publication_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    publicationId: uuid("publication_id")
+      .notNull()
+      .references(() => relayPublications.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(),
+    code: text("code").notNull(),
+    message: text("message").notNull(),
+    details: jsonb("details")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    requestId: uuid("request_id").unique(),
+    requestHash: text("request_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    index("relay_publication_log_publication_idx").on(
+      t.publicationId,
+      t.createdAt,
+    ),
+    check(
+      "relay_publication_log_kind_check",
+      sql`${t.kind} IN ('simulation_failed', 'package_rebuilt', 'package_rebuild_failed')`,
+    ),
+    check(
+      "relay_publication_log_code_check",
+      sql`${t.code} ~ '^[a-z][a-z0-9_-]{0,63}$'`,
+    ),
+    check(
+      "relay_publication_log_message_check",
+      sql`char_length(${t.message}) BETWEEN 1 AND 500`,
+    ),
+    check(
+      "relay_publication_log_request_check",
+      sql`(${t.requestId} IS NULL) = (${t.requestHash} IS NULL) AND (${t.requestHash} IS NULL OR ${t.requestHash} ~ '^[0-9a-f]{64}$') AND (${t.kind} <> 'simulation_failed' OR ${t.requestId} IS NOT NULL)`,
+    ),
+    check(
+      "relay_publication_log_details_check",
       sql`jsonb_typeof(${t.details}) = 'object' AND pg_column_size(${t.details}) <= 8192`,
     ),
   ],
@@ -2034,6 +2089,7 @@ export const schema = {
   relayPostTexts,
   relayPublications,
   relayPublicationEvents,
+  relayPublicationLog,
   tempoSettings,
   tempoSchedules,
   tempoScheduleEvents,

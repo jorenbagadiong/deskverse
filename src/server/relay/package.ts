@@ -101,10 +101,37 @@ export async function buildPackage(
   dataRoot: string,
   input: BuildPackageInput,
 ): Promise<BuiltPackage> {
+  return assemble(dataRoot, input, null)
+}
+
+/**
+ * Rebuilds a package whose files are missing or damaged (DV-007B3). The
+ * result replaces the package folder only if the rebuilt manifest's SHA-256
+ * equals `expectedManifestSha256` (the checksum recorded when the package
+ * was prepared): byte-identical or nothing. Otherwise the partial build is
+ * discarded and whatever is on disk is left exactly as it was.
+ */
+export function rebuildPackage(
+  dataRoot: string,
+  input: BuildPackageInput,
+  expectedManifestSha256: string,
+): Promise<BuiltPackage> {
+  return assemble(dataRoot, input, expectedManifestSha256)
+}
+
+async function assemble(
+  dataRoot: string,
+  input: BuildPackageInput,
+  /** Set when rebuilding: the checksum the result must reproduce. */
+  expectedManifestSha256: string | null,
+): Promise<BuiltPackage> {
   await ensureRoot(dataRoot)
   const final = packageDir(dataRoot, input.publicationId)
   const partial = packageDir(dataRoot, input.publicationId, true)
-  if (await fs.lstat(final).catch(() => null))
+  if (
+    expectedManifestSha256 === null &&
+    (await fs.lstat(final).catch(() => null))
+  )
     throw new PackageError("exists", "This package already exists.")
   // A leftover from an interrupted build is never used: start again.
   await fs.rm(partial, { recursive: true, force: true })
@@ -135,6 +162,14 @@ export async function buildPackage(
     ]
     const manifestText = `${JSON.stringify({ ...input.manifest, files }, null, 2)}\n`
     const manifestSha256 = sha256(manifestText)
+    if (
+      expectedManifestSha256 !== null &&
+      manifestSha256 !== expectedManifestSha256
+    )
+      throw new PackageError(
+        "package_mismatch",
+        "The rebuilt package differs from the one that was prepared (its manifest checksum doesn't match), so nothing was restored.",
+      )
     await fs.writeFile(resolveInside(partial, "manifest.json"), manifestText, {
       mode: FILE_MODE,
       flag: "wx",
@@ -147,6 +182,9 @@ export async function buildPackage(
     const check = await verifyPackageDir(partial, manifestSha256)
     if (!check.ok)
       throw new PackageError("package_mismatch", check.problems.join(" "))
+    // Rebuilding replaces whatever broken folder is there (derived data).
+    if (expectedManifestSha256 !== null)
+      await fs.rm(final, { recursive: true, force: true })
     await fs.rename(partial, final)
     return {
       manifestSha256,
@@ -234,6 +272,47 @@ export function verifyPackage(
   expectedManifestSha256: string,
 ) {
   return verifyPackageDir(packageDir(dataRoot, id), expectedManifestSha256)
+}
+
+export type PackageState = "intact" | "missing" | "damaged"
+
+/**
+ * Whether a package's files are all there and match the recorded checksum
+ * ("intact"), absent ("missing", e.g. after restoring a backup: package
+ * files aren't backed up) or present but wrong ("damaged").
+ */
+export async function packageState(
+  dataRoot: string,
+  id: string,
+  expectedManifestSha256: string,
+): Promise<{ state: PackageState; problems: string[] }> {
+  const dir = packageDir(dataRoot, id)
+  const stat = await fs.lstat(dir).catch(() => null)
+  if (!stat)
+    return { state: "missing", problems: ["The package folder is missing."] }
+  return stateOfCheck(await verifyPackageDir(dir, expectedManifestSha256))
+}
+
+/** Classifies an existing verification result (see packageState). */
+export function stateOfCheck(check: PackageCheck): {
+  state: PackageState
+  problems: string[]
+} {
+  if (check.ok) return { state: "intact", problems: [] }
+  return {
+    state: check.problems.some((p) => /missing/i.test(p))
+      ? "missing"
+      : "damaged",
+    problems: check.problems,
+  }
+}
+
+/** Whether a package folder exists at all (a cheap, read-only probe). */
+export async function packageFolderExists(dataRoot: string, id: string) {
+  const stat = await fs
+    .lstat(path.join(packageDir(dataRoot, id), "manifest.json"))
+    .catch(() => null)
+  return !!stat && stat.isFile()
 }
 
 /** A package file for download; only the four fixed names, never a symlink. */

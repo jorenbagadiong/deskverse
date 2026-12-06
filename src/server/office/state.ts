@@ -14,6 +14,7 @@ import {
 import { pendingApprovals } from "@/server/approvals/store"
 import type { Queryable } from "@/server/orchestrator/canonical"
 import { campaignWorkerAvailable } from "@/server/orchestrator/store"
+import { packageFolderExists } from "@/server/relay/package"
 
 /**
  * Reads what the office shows in Live mode (DV-002C Phase 2).
@@ -45,6 +46,8 @@ const TABLES = {
   ],
   tempo: ["tempo_schedules", "tempo_settings"],
   relay: ["relay_publications"],
+  // Migration 0011: failed attempts and rebuilds are logged here.
+  relayLog: ["relay_publication_log"],
 } as const
 
 type Presence = LiveRows["tables"]
@@ -67,6 +70,15 @@ async function presence(db: Queryable): Promise<Presence> {
     tempo: all(TABLES.tempo),
     relay: all(TABLES.relay),
   }
+}
+
+/** Whether Relay's log table (migration 0011) exists; read apart from `tables`. */
+async function relayLogPresent(db: Queryable) {
+  return (
+    await db.query(
+      "SELECT to_regclass('public.relay_publication_log') IS NOT NULL AS ok",
+    )
+  ).rows[0].ok as boolean
 }
 
 const iso = (value: Date | string | null) =>
@@ -205,7 +217,10 @@ async function tempo(db: Queryable): Promise<LiveRows["tempo"]> {
   }
 }
 
-async function relay(db: Queryable): Promise<LiveRows["relay"]> {
+async function relay(
+  db: Queryable,
+  dataRoot?: string,
+): Promise<LiveRows["relay"]> {
   const row = (
     await db.query(
       `SELECT
@@ -213,18 +228,37 @@ async function relay(db: Queryable): Promise<LiveRows["relay"]> {
          count(*) FILTER (WHERE status = 'exported')::int AS exported,
          count(*) FILTER (WHERE status = 'simulated')::int AS simulated,
          count(*) FILTER (WHERE status = 'needs_attention')::int AS needs_attention,
+         count(*) FILTER (WHERE status = 'retracted')::int AS retracted,
          (array_agg(id ORDER BY created_at DESC, id DESC))[1] AS newest_id,
          max(created_at) AS newest_at
        FROM relay_publications`,
     )
   ).rows[0]
+  // Both of these exist only from migration 0011 / need the data folder, and
+  // each degrades to "none": a database at 0010 simply has no log.
+  const failedAttempts = (await relayLogPresent(db))
+    ? ((
+        await db.query(
+          `SELECT count(DISTINCT p.id)::int AS n
+             FROM relay_publications p
+             JOIN relay_publication_log l ON l.publication_id = p.id
+            WHERE p.status IN ('prepared', 'exported') AND l.kind = 'simulation_failed'`,
+        )
+      ).rows[0].n as number)
+    : 0
+  const missingFiles = dataRoot
+    ? await missingPackages(db, dataRoot)
+    : undefined
   return {
     counts: {
       prepared: row.prepared,
       exported: row.exported,
       simulated: row.simulated,
       needs_attention: row.needs_attention,
+      retracted: row.retracted,
     },
+    failedAttempts,
+    ...(missingFiles === undefined ? {} : { missingFiles }),
     newest:
       row.newest_id && row.newest_at
         ? { id: row.newest_id, createdAt: iso(row.newest_at)! }
@@ -232,8 +266,28 @@ async function relay(db: Queryable): Promise<LiveRows["relay"]> {
   }
 }
 
+/**
+ * Packages (prepared, exported or simulated) whose folder is missing from
+ * the data folder, so they need rebuilding. A cheap, bounded, read-only
+ * probe: one `stat` per package, at most 200, no hashing.
+ */
+async function missingPackages(db: Queryable, dataRoot: string) {
+  const { rows } = await db.query(
+    `SELECT id FROM relay_publications
+      WHERE status IN ('prepared', 'exported', 'simulated')
+      ORDER BY created_at DESC, id LIMIT 200`,
+  )
+  let missing = 0
+  for (const r of rows)
+    if (!(await packageFolderExists(dataRoot, r.id as string))) missing++
+  return missing
+}
+
 /** All rows for one office snapshot, from one read-only transaction. */
-export async function readOfficeRows(db: Queryable): Promise<LiveRows> {
+export async function readOfficeRows(
+  db: Queryable,
+  dataRoot?: string,
+): Promise<LiveRows> {
   const now = iso((await db.query("SELECT now() AS now")).rows[0].now as Date)!
   const tables = await presence(db)
   const rows = { ...emptyRows(now), tables }
@@ -245,7 +299,7 @@ export async function readOfficeRows(db: Queryable): Promise<LiveRows> {
   }
   if (tables.approvals) rows.approvals = await pendingApprovals(db)
   if (tables.tempo) rows.tempo = await tempo(db)
-  if (tables.relay) rows.relay = await relay(db)
+  if (tables.relay) rows.relay = await relay(db, dataRoot)
   return rows
 }
 
@@ -254,12 +308,15 @@ export async function readOfficeRows(db: Queryable): Promise<LiveRows> {
  * connection. Errors (the database stopping mid-read) propagate to the
  * route's error mapping (a 503 the client treats as "use Demo").
  */
-export async function readOfficeState(pool: pg.Pool): Promise<OfficeLiveState> {
+export async function readOfficeState(
+  pool: pg.Pool,
+  dataRoot?: string,
+): Promise<OfficeLiveState> {
   const client = await pool.connect()
   let failed = false
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-    const rows = await readOfficeRows(client)
+    const rows = await readOfficeRows(client, dataRoot)
     await client.query("COMMIT")
     return buildOfficeLiveState(rows)
   } catch (error) {

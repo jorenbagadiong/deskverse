@@ -857,7 +857,7 @@ describe("backup and restore", () => {
           checkProcesses: false,
         })
         expect(manifest.database.migrations.current).toBe(
-          "0010_relay_publications",
+          "0011_relay_history_recovery",
         )
         expect(manifest.database.tables).toMatchObject({
           quill_scripts: 1,
@@ -948,6 +948,7 @@ describe("backup and restore", () => {
           "0008_automatic_campaign_handoffs",
           "0009_tempo_scheduling",
           "0010_relay_publications",
+          "0011_relay_history_recovery",
         ])
         expect((await verifyScoutReport(pool, reportId))?.intact).toBe(true)
         const { runId } = await planQuill(t.ticketId, [

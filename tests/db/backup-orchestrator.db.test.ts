@@ -258,6 +258,7 @@ describe("DV-004B-era backups migrate forward", () => {
           "0008_automatic_campaign_handoffs",
           "0009_tempo_scheduling",
           "0010_relay_publications",
+          "0011_relay_history_recovery",
         ])
         expect(
           (

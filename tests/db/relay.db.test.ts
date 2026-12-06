@@ -273,7 +273,10 @@ afterAll(async () => {
 describe("Relay foundation (real PostgreSQL)", () => {
   it("upgrades a restored, populated 0009 database to 0010 without changing existing data", async () => {
     expect(evidence.restoredAt).toBe("0009_tempo_scheduling")
-    expect(evidence.applied).toEqual(["0010_relay_publications"])
+    expect(evidence.applied).toEqual([
+      "0010_relay_publications",
+      "0011_relay_history_recovery",
+    ])
     const before = evidence.before as Record<string, string>
     const after = evidence.after as Record<string, string>
     for (const [t, v] of Object.entries(before)) expect(after[t], t).toBe(v)
@@ -281,6 +284,7 @@ describe("Relay foundation (real PostgreSQL)", () => {
       "relay_post_texts",
       "relay_publications",
       "relay_publication_events",
+      "relay_publication_log",
     ])
       expect(after[t]).toBe(`0:${"d41d8cd98f00b204e9800998ecf8427e"}`)
     const triggers = (
@@ -295,6 +299,8 @@ describe("Relay foundation (real PostgreSQL)", () => {
       "relay_post_texts_no_truncate",
       "relay_publication_events_immutable",
       "relay_publication_events_no_truncate",
+      "relay_publication_log_immutable",
+      "relay_publication_log_no_truncate",
       "relay_publications_guard",
       "relay_publications_history",
       "relay_publications_no_delete",
@@ -848,7 +854,7 @@ describe("Relay foundation (real PostgreSQL)", () => {
       dataRoot: path.join(temp, "restored-10"),
       journal,
     })
-    expect(restore.migration).toBe("0010_relay_publications")
+    expect(restore.migration).toBe("0011_relay_history_recovery")
     const rp = createPool(restoredBackup.config, { max: 2 })
     try {
       const a = await tables(pool)

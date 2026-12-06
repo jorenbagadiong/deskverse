@@ -25,6 +25,11 @@ import { readEnvFile } from "./src/server/db/env-file"
  * value, which also stops Next.js loading DATABASE_URL from .env.local.
  * A reused or external server (E2E_BASE_URL) may be using any database, so
  * a test that changes database data must run with E2E_DATABASE=1.
+ *
+ * The ordinary suite also starts a second server (127.0.0.1:3221) on a
+ * scratch database at exactly migration 0009 with Relay demo mode off, for
+ * e2e/relay-readonly.spec.ts. With E2E_BASE_URL set, start it yourself:
+ * RELAY_DEMO_AT_0009=1 yarn relay:demo.
  */
 const databaseTests = process.env.E2E_DATABASE === "1"
 if (databaseTests && process.env.E2E_BASE_URL)
@@ -34,6 +39,8 @@ if (databaseTests && process.env.E2E_BASE_URL)
 const PORT = databaseTests ? 3211 : 3210
 const testDatabaseUrl =
   process.env.DATABASE_TEST_URL || readEnvFile().DATABASE_TEST_URL || ""
+const RELAY_0009_PORT = 3221
+const RELAY_0009_URL = `http://127.0.0.1:${RELAY_0009_PORT}`
 const baseURL = process.env.E2E_BASE_URL ?? `http://localhost:${PORT}`
 const channel =
   process.env.E2E_CHANNEL === "chromium"
@@ -86,19 +93,38 @@ export default defineConfig({
           gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
           env: { E2E_APP_PORT: String(PORT), E2E_CONTROL_PORT: "3212" },
         }
-      : {
-          command: `yarn build && yarn start --port ${PORT}`,
-          url: `${baseURL}/office`,
-          reuseExistingServer: true,
-          timeout: 300_000,
-          // Renders made by the tests go to a throwaway folder, never to your
-          // real Deskverse data directory.
-          env: {
-            DESKVERSE_DATA_DIR: path.join(os.tmpdir(), "deskverse-e2e-data"),
-            DATABASE_URL: testDatabaseUrl,
-            DATABASE_TEST_URL: "",
+      : [
+          {
+            command: `yarn build && yarn start --port ${PORT}`,
+            url: `${baseURL}/office`,
+            reuseExistingServer: true,
+            timeout: 300_000,
+            // Renders made by the tests go to a throwaway folder, never to your
+            // real Deskverse data directory.
+            env: {
+              DESKVERSE_DATA_DIR: path.join(os.tmpdir(), "deskverse-e2e-data"),
+              DATABASE_URL: testDatabaseUrl,
+              DATABASE_TEST_URL: "",
+            },
           },
-        },
+          // DV-007B3: the owner's situation for Relay: a scratch database at
+          // exactly migration 0009 (no Relay tables), nothing seeded and demo
+          // mode off. Started after the build above (Playwright starts these
+          // in order), never reused, and removed with its database on exit.
+          // e2e/relay-readonly.spec.ts runs against it and fails, never
+          // skips, if it isn't there.
+          {
+            command: "yarn relay:demo",
+            url: `${RELAY_0009_URL}/relay`,
+            reuseExistingServer: false,
+            timeout: 120_000,
+            gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+            env: {
+              RELAY_DEMO_AT_0009: "1",
+              RELAY_DEMO_PORT: String(RELAY_0009_PORT),
+            },
+          },
+        ],
   projects: [
     {
       name: "desktop",

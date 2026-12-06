@@ -2,20 +2,23 @@
 
 import { useState } from "react"
 
+import Link from "next/link"
+
 import { PLATFORM_LABEL, formatTicketNumber } from "@/lib/tickets/types"
+import type { TimelineItem } from "@/lib/relay/history"
 import type {
   ChannelAccount,
-  PublicationEvent,
   PublicationRecord,
   RelayPlatform,
 } from "@/lib/relay/types"
-import { ATTENTION_LABEL, PUBLICATION_STATUS_LABEL } from "@/lib/relay/types"
+import { ATTENTION_LABEL, statusLabel } from "@/lib/relay/types"
 import type { ScheduleRecord } from "@/lib/tempo/types"
 import { SCHEDULE_STATE_LABEL } from "@/lib/tempo/types"
 import { errorText, formatInZone } from "@/lib/tempo/ui"
 
 import { ErrorNote, panel, useQuery } from "../schedule/shared"
-import { EVENT_LABEL, RelayPackage } from "./relay-package"
+import { relayTime, useOwnerTimeZone } from "./owner-time"
+import { RelayPackage } from "./relay-package"
 import { RelayPrepare } from "./relay-prepare"
 
 export interface Overview {
@@ -30,7 +33,7 @@ export interface Overview {
   }[]
   publications: PublicationRecord[]
   counts: Record<PublicationRecord["status"], number>
-  activity: (PublicationEvent & {
+  activity: (TimelineItem & {
     publicationId: string
     platform: RelayPlatform
     channelId: string
@@ -63,6 +66,11 @@ const QUEUES: {
     title: "Simulated",
     empty: "No simulated outcomes yet.",
   },
+  {
+    status: "retracted",
+    title: "Retracted",
+    empty: "Nothing has been retracted.",
+  },
 ]
 
 export const STATUS_TONE: Record<PublicationRecord["status"], string> = {
@@ -72,18 +80,22 @@ export const STATUS_TONE: Record<PublicationRecord["status"], string> = {
   simulated:
     "border-violet-500/50 bg-violet-500/10 text-violet-950 dark:text-violet-100",
   needs_attention: "border-destructive/50 bg-destructive/10 text-destructive",
+  retracted:
+    "border-stone-500/50 bg-stone-500/10 text-stone-900 dark:text-stone-100",
 }
 
 export function StatusBadge({
   status,
+  simulationRef = null,
 }: {
   status: PublicationRecord["status"]
+  simulationRef?: string | null
 }) {
   return (
     <span
       className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_TONE[status]}`}
     >
-      {PUBLICATION_STATUS_LABEL[status]}
+      {statusLabel({ status, simulationRef })}
     </span>
   )
 }
@@ -106,6 +118,7 @@ export function RelayWorkspace() {
   const [announcement, setAnnouncement] = useState("")
   const [candidate, setCandidate] = useState<string | null>(null)
   const [publication, setPublication] = useState<string | null>(null)
+  const zone = useOwnerTimeZone()
   const overview = useQuery<Overview>("/api/relay", refresh)
 
   function changed(message: string, openPublication?: string) {
@@ -178,7 +191,7 @@ export function RelayWorkspace() {
       </section>
 
       <section aria-label="Relay summary">
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {[
             [
               "Ready to prepare",
@@ -188,6 +201,7 @@ export function RelayWorkspace() {
             ["Exported", data.counts.exported],
             ["Simulated", data.counts.simulated],
             ["Needs Attention", data.counts.needs_attention],
+            ["Retracted", data.counts.retracted],
           ].map(([label, n]) => (
             <li
               key={label}
@@ -274,7 +288,7 @@ export function RelayWorkspace() {
                               setCandidate(null)
                               setPublication(p.id)
                             }}
-                            aria-label={`DEMO package: ${p.display?.productName ?? "video"}, ${channel?.displayName ?? p.channelId}, ${PUBLICATION_STATUS_LABEL[p.status]}`}
+                            aria-label={`DEMO package: ${p.display?.productName ?? "video"}, ${channel?.displayName ?? p.channelId}, ${statusLabel(p)}`}
                             className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <DemoBadge />
@@ -283,7 +297,10 @@ export function RelayWorkspace() {
                               {channel?.displayName ??
                                 PLATFORM_LABEL[p.platform]}
                             </span>
-                            <StatusBadge status={p.status} />
+                            <StatusBadge
+                              status={p.status}
+                              simulationRef={p.simulationRef}
+                            />
                             {p.attentionReason && (
                               <span className="basis-full text-destructive">
                                 {ATTENTION_LABEL[p.attentionReason]}
@@ -300,7 +317,15 @@ export function RelayWorkspace() {
           })}
 
           <section aria-label="Recent activity" className={panel}>
-            <h2 className="text-title">Recent activity</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-title">Recent activity</h2>
+              <Link
+                href="/relay/history"
+                className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                Open publication history
+              </Link>
+            </div>
             {data.activity.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No Relay activity yet.
@@ -308,18 +333,18 @@ export function RelayWorkspace() {
             ) : (
               <ol className="space-y-1 text-xs">
                 {data.activity.map((e) => (
-                  <li key={e.id} className="rounded border px-2 py-1">
+                  <li key={e.key} className="rounded border px-2 py-1">
                     <span className="font-medium">{e.productName}</span> ·{" "}
                     {data.channels.find((c) => c.id === e.channelId)
                       ?.displayName ?? e.channelId}{" "}
-                    · {EVENT_LABEL[e.kind]}
-                    {e.reason ? ` — ${ATTENTION_LABEL[e.reason]}` : ""}
+                    · {e.label}
+                    {e.detail ? ` — ${e.detail}` : ""}
                     <span className="block text-muted-foreground">
-                      {new Date(e.createdAt)
-                        .toISOString()
-                        .replace("T", " ")
-                        .slice(0, 19)}{" "}
-                      UTC · DEMO
+                      {relayTime(e.at, zone)}
+                      {e.shortRequestId
+                        ? ` · request ${e.shortRequestId}`
+                        : ""}{" "}
+                      · DEMO
                     </span>
                   </li>
                 ))}
