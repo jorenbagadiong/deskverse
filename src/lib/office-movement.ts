@@ -55,6 +55,7 @@ export type Activity =
   | "at-inbox"
   | "at-door"
   | "handing-off"
+  | "napping"
   | "standing"
 
 /** Where a walking employee actually is, read from the scene at dispatch time. */
@@ -77,6 +78,7 @@ export function activityOf(m: Movement): Activity {
   if (spot === "cooler") return "water-break"
   if (spot === "visit") return "chatting"
   if (spot === "inbox") return "at-inbox"
+  if (spot === "nap") return "napping"
   if (m.node.startsWith("door:")) return "at-door"
   if (HANDOFF_STOPS.includes(m.node)) return "handing-off"
   return "standing"
@@ -95,6 +97,7 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   "at-inbox": "Waiting at the inbox",
   "at-door": "Waiting at the office door",
   "handing-off": "Handing over work",
+  napping: "Napping on the beanbag",
   standing: "Standing",
 }
 
@@ -131,6 +134,8 @@ export function locationLabel(m: Movement): string {
       return `Visiting · ${roomName(node.x, node.z)}`
     case "inbox":
       return "Reception · approval inbox"
+    case "nap":
+      return `Beanbag · ${roomName(node.x, node.z)}`
     default:
       if (m.node.startsWith("door:"))
         return `Office door · ${roomName(node.x, node.z)}`
@@ -296,6 +301,7 @@ export function arrivalMessage(name: string, node: string): string {
   if (spot === "window") return `${name} is looking out the window.`
   if (spot === "cooler") return `${name} stopped by the water cooler.`
   if (spot === "inbox") return `${name} is waiting at the reception inbox.`
+  if (spot === "nap") return `${name} is napping on the beanbag.`
   if (node.startsWith("door:"))
     return `${name} is waiting at their office door.`
   if (HANDOFF_STOPS.includes(node))

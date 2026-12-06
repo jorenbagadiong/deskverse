@@ -2,6 +2,7 @@ import {
   expect,
   member,
   officeView,
+  openDetails,
   openOffice,
   SEVEN,
   setDirectState,
@@ -46,8 +47,12 @@ test.describe("without WebGL or a GPU", () => {
       await officeView(page)
         .getByRole("button", { name: new RegExp(`^${name}`) })
         .click()
-      await expect(page.locator("#employee-details-title")).toHaveText(name)
+      // The same status card, docked in the free area of the floor plan.
+      await expect(
+        officeView(page).locator("[data-status-card]"),
+      ).toHaveAttribute("data-status-card", name.toLowerCase())
     }
+    await openDetails(page)
     await setDirectState(page, "Failed")
     await expect(page.locator("[data-status-badge]")).toHaveText("Failed")
     await expect(

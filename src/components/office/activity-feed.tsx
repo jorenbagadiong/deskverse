@@ -25,10 +25,13 @@ export function ActivityFeed({
   entries,
   mode = "demo",
   updatedAt = null,
+  bare = false,
 }: {
   entries: ActivityEntry[]
   mode?: OfficeMode
   updatedAt?: string | null
+  /** Inside an office panel: no card of its own. */
+  bare?: boolean
 }) {
   const root = useRef<HTMLElement>(null)
   const scope = useRef<Scope | null>(null)
@@ -64,16 +67,22 @@ export function ActivityFeed({
     <section
       ref={root}
       aria-labelledby="activity-title"
-      className="rounded-2xl bg-card p-4 text-card-foreground shadow-flat ring-1 ring-border"
+      className={
+        bare
+          ? "text-card-foreground"
+          : "rounded-2xl bg-card p-4 text-card-foreground shadow-flat ring-1 ring-border"
+      }
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div
+        className={`mb-3 flex items-center justify-between gap-2 ${bare ? "pr-8" : ""}`}
+      >
         <h2 id="activity-title" className="font-semibold">
           Activity
         </h2>
         <ModeTag mode={mode} updatedAt={updatedAt} />
       </div>
       {/* Reserved height for MAX_ACTIVITY items: new entries never shift the page. */}
-      <div style={{ minHeight: `${MAX_ACTIVITY * 3.6}rem` }}>
+      <div style={bare ? undefined : { minHeight: `${MAX_ACTIVITY * 3.6}rem` }}>
         {entries.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {mode === "live"

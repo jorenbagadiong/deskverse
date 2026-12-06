@@ -13,6 +13,13 @@
    token-level change. Contrast pairs are checked by tests/design-tokens.test.ts.
    ========================================================================== */
 
+/* The site header's height (h-14 + its 1px border). The office page
+   measures the real header and overrides this, so the full-screen office
+   (100dvh minus the header) never scrolls (DV-002C Phase 3). */
+:root {
+  --site-header-height: calc(3.5rem + 1px);
+}
+
 /* `.light` / `.dark` can also be applied to any subtree to preview a theme locally. */
 :root,
 .light {

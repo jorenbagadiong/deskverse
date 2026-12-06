@@ -6,6 +6,7 @@
  * src/config/office.ts; Live mode (Phase 2) fills the same shape from the
  * database (GET /api/office/state, mapped in office-live-state.ts).
  */
+import type { StatusDetail } from "@/components/employees/status-badge"
 import { statusMeta, type EmployeeStatus } from "@/config/employee-status"
 import { getOfficeEmployee, type OfficeEmployeeId } from "@/config/office"
 
@@ -28,6 +29,8 @@ export type StatusCardModel = {
   agentTitle: string
   mode: OfficeMode
   status: EmployeeStatus
+  /** Live: waiting for the owner ("needs-you") or an earlier step ("blocked"). */
+  statusDetail: StatusDetail | null
   statusLabel: string
   /** One line: what they are doing right now. */
   rightNow: string
@@ -69,6 +72,7 @@ export function statusCardModel(
   const activity = activityOf(movement)
   const common = {
     id,
+    statusDetail: statusDetailOf(state, id),
     name: employee.name,
     role: employee.role,
     agentTitle: employee.agentTitle,
@@ -127,11 +131,27 @@ export function roleLine(model: { agentTitle: string; role: string }) {
     : `${model.agentTitle} · ${model.role}`
 }
 
+/** Live: what a waiting employee waits for, as the badges and bubbles show it. */
+export function statusDetailOf(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+): StatusDetail | null {
+  if (state.mode !== "live" || state.statuses[id] !== "waiting") return null
+  const waits = state.live?.employees[id]?.waitingFor
+  return waits === "you" ? "needs-you" : waits === "blocked" ? "blocked" : null
+}
+
 /** The hover tooltip: name and one short status line. */
 export function tooltipLine(model: StatusCardModel) {
   const where =
     model.activity === "at-desk"
       ? ""
       : ` · ${model.activityLabel.toLowerCase()}`
-  return `${model.statusLabel}${where}`
+  const label =
+    model.statusDetail === "needs-you"
+      ? "Needs you"
+      : model.statusDetail === "blocked"
+        ? "Blocked"
+        : model.statusLabel
+  return `${label}${where}`
 }

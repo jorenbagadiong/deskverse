@@ -142,6 +142,11 @@ export type LiveEmployee = Pick<
 > & {
   destination: LiveDestination
   /**
+   * What a waiting employee waits for: the owner ("you": shown with "!") or
+   * an earlier step ("blocked": a padlock). Null when not waiting.
+   */
+  waitingFor: "you" | "blocked" | null
+  /**
    * The newest handoff-worthy event ("<ISO time>|<id>", or ""): a newer key
    * between two polls means new work was finished and handed on. Keys only
    * ever grow with new work, so a reload never replays an old handoff.
@@ -284,6 +289,7 @@ function idle(
     recent: [],
     links,
     destination: "desk",
+    waitingFor: null,
     eventKey: "",
   }
 }
@@ -326,6 +332,7 @@ export function stageEmployee(id: StageEmployee, rows: LiveRows): LiveEmployee {
     progress,
     needsYou: null,
     destination: "desk",
+    waitingFor: null,
     ...base,
     ...extra,
   })
@@ -355,6 +362,7 @@ export function stageEmployee(id: StageEmployee, rows: LiveRows): LiveEmployee {
           task.failureMessage?.trim() ||
           `${getOfficeEmployee(id).name} needs your input to continue.`,
         destination: "inbox",
+        waitingFor: "you",
       })
     case "blocked":
       return entry("waiting", `Blocked on ${label}`, {
@@ -363,6 +371,8 @@ export function stageEmployee(id: StageEmployee, rows: LiveRows): LiveEmployee {
           "Waiting for an earlier step to succeed.",
         // Decision 2: blocked stays at the desk unless the blocker is the owner.
         destination: task.ownerAction ? "inbox" : "desk",
+        // Blocked behind the owner's input still needs the owner ("!").
+        waitingFor: task.ownerAction ? "you" : "blocked",
       })
     case "failed":
       if (task.superseded)
@@ -443,6 +453,7 @@ function relay(rows: LiveRows): LiveEmployee {
       status: "waiting",
       needsYou: `${plural(needs_attention, "publication")} ${needs_attention === 1 ? "needs" : "need"} your attention on the Relay page.`,
       destination: "inbox",
+      waitingFor: "you",
     }
   return entry
 }

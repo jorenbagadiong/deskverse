@@ -10,6 +10,37 @@ import { footprintRect, WORLD, type Rect } from "./iso"
 
 export type Camera = { cx: number; cy: number; zoom: number }
 
+/**
+ * Space taken by overlay panels on each side of the canvas (CSS px). The
+ * camera frames, centres and clamps within the free area between them, so
+ * nothing it focuses on ends up under a panel (DV-002C Phase 3).
+ */
+export type Insets = {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 }
+
+/** The free area's size, and its centre's offset from the canvas centre. */
+export function freeArea(width: number, height: number, insets = NO_INSETS) {
+  const w = Math.max(1, width - insets.left - insets.right)
+  const h = Math.max(1, height - insets.top - insets.bottom)
+  return {
+    w,
+    h,
+    dx: (insets.left - insets.right) / 2,
+    dy: (insets.top - insets.bottom) / 2,
+  }
+}
+
+export const sameInsets = (a: Insets, b: Insets) =>
+  a.top === b.top &&
+  a.right === b.right &&
+  a.bottom === b.bottom &&
+  a.left === b.left
+
 export const MIN_ZOOM = 1
 export const MAX_ZOOM = 6
 
@@ -38,34 +69,65 @@ export function fitZoom(
   )
 }
 
-/** Camera that frames a view. */
+/** A camera showing world point (wx, wy) at the centre of the free area. */
+export function centreOn(
+  wx: number,
+  wy: number,
+  zoom: number,
+  width: number,
+  height: number,
+  insets = NO_INSETS,
+): Camera {
+  const free = freeArea(width, height, insets)
+  return { zoom, cx: wx - free.dx / zoom, cy: wy - free.dy / zoom }
+}
+
+/**
+ * Camera that frames a view. Room views fit the free area between the
+ * panels. "Entire office" fits the whole canvas (the office runs behind the
+ * panels at its edges), so large screens reach 2× with the panels open.
+ */
 export function frameView(
   view: ViewMode,
   width: number,
   height: number,
+  insets = NO_INSETS,
 ): Camera {
   const rect = viewRect(view)
-  return {
-    cx: rect.x + rect.w / 2,
-    cy: rect.y + rect.h / 2,
-    zoom: fitZoom(rect, width, height),
-  }
+  const area = view === "office" ? NO_INSETS : insets
+  const free = freeArea(width, height, area)
+  return centreOn(
+    rect.x + rect.w / 2,
+    rect.y + rect.h / 2,
+    fitZoom(rect, free.w, free.h),
+    width,
+    height,
+    area,
+  )
 }
 
-/** Keeps the center within the world so the office never leaves the view. */
+/**
+ * Keeps the office in the free area: the world point at the free area's
+ * centre stays within the world (centred when the world fits).
+ */
 export function clampCamera(
   cam: Camera,
   width: number,
   height: number,
+  insets = NO_INSETS,
 ): Camera {
-  const halfW = width / 2 / cam.zoom
-  const halfH = height / 2 / cam.zoom
+  const free = freeArea(width, height, insets)
+  const halfW = free.w / 2 / cam.zoom
+  const halfH = free.h / 2 / cam.zoom
   const clampAxis = (c: number, size: number, half: number) =>
     half * 2 >= size ? size / 2 : Math.min(size - half, Math.max(half, c))
+  // Clamp the free area's centre, then convert back to the canvas centre.
+  const ex = cam.cx + free.dx / cam.zoom
+  const ey = cam.cy + free.dy / cam.zoom
   return {
     zoom: cam.zoom,
-    cx: clampAxis(cam.cx, WORLD.width, halfW),
-    cy: clampAxis(cam.cy, WORLD.height, halfH),
+    cx: clampAxis(ex, WORLD.width, halfW) - free.dx / cam.zoom,
+    cy: clampAxis(ey, WORLD.height, halfH) - free.dy / cam.zoom,
   }
 }
 
@@ -106,8 +168,11 @@ export function zoomStep(
   direction: 1 | -1,
   width: number,
   height: number,
-  anchor: [number, number] = [width / 2, height / 2],
+  anchor?: [number, number],
+  insets = NO_INSETS,
 ): Camera {
+  const free = freeArea(width, height, insets)
+  anchor ??= [width / 2 + free.dx, height / 2 + free.dy]
   const zoom = clampZoom(cam.zoom + direction)
   if (zoom === cam.zoom) return cam
   const [wx, wy] = screenToWorld(cam, width, height, anchor[0], anchor[1])
@@ -119,6 +184,7 @@ export function zoomStep(
     },
     width,
     height,
+    insets,
   )
 }
 
@@ -129,11 +195,13 @@ export function pan(
   dy: number,
   width: number,
   height: number,
+  insets = NO_INSETS,
 ) {
   return clampCamera(
     { ...cam, cx: cam.cx - dx / cam.zoom, cy: cam.cy - dy / cam.zoom },
     width,
     height,
+    insets,
   )
 }
 
@@ -143,12 +211,40 @@ export function focusCamera(
   width: number,
   height: number,
   point: [number, number],
+  insets = NO_INSETS,
 ): Camera {
-  const base = frameView(view, width, height)
+  const base = frameView(view, width, height, insets)
   return clampCamera(
-    { zoom: clampZoom(base.zoom + 1), cx: point[0], cy: point[1] - 12 },
+    centreOn(
+      point[0],
+      point[1] - 12,
+      clampZoom(base.zoom + 1),
+      width,
+      height,
+      insets,
+    ),
     width,
     height,
+    insets,
+  )
+}
+
+/**
+ * Follow handoffs (DV-002C Phase 3): keep the zoom, glide the free area's
+ * centre onto a walker.
+ */
+export function followCamera(
+  cam: Camera,
+  point: [number, number],
+  width: number,
+  height: number,
+  insets = NO_INSETS,
+): Camera {
+  return clampCamera(
+    centreOn(point[0], point[1] - 12, cam.zoom, width, height, insets),
+    width,
+    height,
+    insets,
   )
 }
 

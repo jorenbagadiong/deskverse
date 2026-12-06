@@ -11,7 +11,7 @@
 import type { DestinationKind } from "./office-navigation"
 
 export type RoamReason =
-  "coffee" | "lounge" | "gaming" | "chat" | "window" | "water"
+  "coffee" | "lounge" | "gaming" | "chat" | "window" | "water" | "nap"
 
 export const ROAM_REASONS: readonly {
   reason: RoamReason
@@ -24,6 +24,8 @@ export const ROAM_REASONS: readonly {
   { reason: "chat", destination: "visit", weight: 2 },
   { reason: "water", destination: "cooler", weight: 2 },
   { reason: "window", destination: "window", weight: 1 },
+  // Only Ledger has a beanbag (spotsFor("nap") is empty for everyone else).
+  { reason: "nap", destination: "nap", weight: 2 },
 ]
 
 /** Destinations that count as "out on a roam" (not the desk, not meetings). */

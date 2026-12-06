@@ -53,6 +53,8 @@ export type SpotKind =
   | "cooler"
   | "visit"
   | "inbox"
+  /** Ledger's beanbag (a nap when off duty). */
+  | "nap"
 
 export type NavNode = {
   id: string
@@ -231,6 +233,9 @@ export const NAV_NODES: NavNode[] = [
   seat("lounge:2", "lounge", SOFA_X, 11.35, "+x"),
   seat("lounge:3", "lounge", 17.6, 10.9, "-x"),
 
+  // Ledger's beanbag: a nap spot, reached from the visitor spot.
+  n("nap:ledger", 5.95, 18.65, { heading: HEADING["-x"], spot: "nap" }),
+
   // Reception
   n("reception:hub", 23.8, 11.5),
   n("inbox:1", 24.0, 9.6, { heading: HEADING["+x"], spot: "inbox" }),
@@ -329,6 +334,7 @@ export const NAV_EDGES: [string, string][] = [
   ["hall:reception", "reception:hub"],
   ["reception:hub", "inbox:1"],
   ["reception:hub", "inbox:2"],
+  ["visit:ledger", "nap:ledger"],
 ]
 
 // ── Obstacles ─────────────────────────────────────────────────────────────────
@@ -611,6 +617,8 @@ export function spotsFor(
       return [doorNode(id)]
     case "handoff":
       return HANDOFF_STOPS
+    case "nap":
+      return id === "ledger" ? ["nap:ledger"] : []
     case "visit": {
       // Never your own office; start with the next colleague in pipeline order.
       const i = OFFICE_EMPLOYEE_IDS.indexOf(id)
@@ -631,6 +639,7 @@ export const DESTINATION_LABEL: Record<DestinationKind, string> = {
   inbox: "reception inbox",
   door: "office door",
   handoff: "next office",
+  nap: "beanbag",
 }
 
 /** The room a navigation node is in. */

@@ -70,7 +70,8 @@ approval required · one approved video per day._
 | DV-001                 | Brand and design system          | Complete                                                                                                                                                      |
 | DV-002 / DV-002B       | Interactive 3D office            | Implemented, then replaced by the DV-002C pixel-art office                                                                                                    |
 | DV-002C Phase 1        | 2D pixel-art office              | Implemented (Demo mode)                                                                                                                                       |
-| DV-002C Phase 2        | Live office                      | Implemented: read-only Live mode (`GET /api/office/state`), handoff walks, inbox waiting; Phase 3 (polish) planned                                            |
+| DV-002C Phase 2        | Live office                      | Implemented: read-only Live mode (`GET /api/office/state`), handoff walks, inbox waiting                                                                      |
+| DV-002C Phase 3        | Full-screen office               | Implemented: the office fills the window, Team / Activity / details as overlay panels, polish                                                                 |
 | DV-003A                | Pixel Studio foundation          | Complete                                                                                                                                                      |
 | DV-003B                | Real FFmpeg video rendering      | Complete                                                                                                                                                      |
 | DV-003C                | Voiceover and music              | Complete                                                                                                                                                      |
@@ -200,6 +201,10 @@ Publishing, Published and Failed.
 - **DV-008A: Ledger (analytics).** Track publications, views, clicks,
   conversions, commissions, costs and campaign performance, from actual
   recorded data.
+- **Follow-up (later migration): index `worker_tasks (stage, status,
+updated_at)`.** The office's Live endpoint reads the most relevant task per
+  pipeline stage with a scan of those stages' rows; fine at today's volume.
+  Add this index in a future migration (not in DV-002C).
 - **DV-008B: Live Deskverse HQ.** Connect real worker-task events to the
   existing pixel-art office, with simulation clearly separated from live
   operations. DV-002C Phase 2 delivered the read-only Live mode (statuses,

@@ -4,6 +4,7 @@ import {
   frames,
   member,
   officeView,
+  openDetails,
   openOffice,
   test,
   waitForIdleScene,
@@ -46,7 +47,7 @@ test("without the database the office opens in Demo, says why, and works", async
     page.locator("p[aria-live='polite'].sr-only").first(),
   ).toHaveText("Database not running: showing demo")
   // Demo works exactly as before.
-  await member(page, "Quill").click()
+  await openDetails(page, "Quill")
   await page.getByRole("button", { name: "Assign sample task" }).click()
   await expect(page.locator("[data-status-message]")).toContainText("Drafting")
   await expect(officeView(page).getByText("Simulated").first()).toBeVisible()
@@ -194,51 +195,74 @@ test.describe("labels, wheel, heading and roles", () => {
     await page.emulateMedia({ reducedMotion: "reduce" })
     await openOffice(page)
     await waitForIdleScene(page)
+    // At 1× the whole office is in view and the room signs stay hidden.
+    expect(await officeZoom(page)).toBe(1)
+    expect((await labelBoxes(page)).plaques).toEqual([])
+    // From 2× they show (drawn over everything), never under a nameplate.
+    await page.getByRole("button", { name: "Zoom in" }).click()
+    await expect.poll(() => officeZoom(page)).toBe(2)
+    await waitForIdleScene(page)
     expectNoLabelOverlap(await labelBoxes(page))
     // A crowd at the pantry (moves are instant under reduced motion).
     for (const name of ["Quill", "Vera", "Tempo"]) {
-      await member(page, name).click()
+      await openDetails(page, name)
       await page.getByRole("button", { name: "Visit the pantry" }).click()
     }
+    // Escape closes the drawer, then the card.
     await page.keyboard.press("Escape")
-    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.keyboard.press("Escape")
+    // Frame the pantry crowd at 2× or more, where the signs show.
+    await page.getByRole("radio", { name: "Pantry", exact: true }).click()
     await waitForIdleScene(page)
+    expect(await officeZoom(page)).toBeGreaterThanOrEqual(2)
     expectNoLabelOverlap(await labelBoxes(page))
   })
 
-  test("a plain wheel scrolls the page; Ctrl + wheel zooms the office", async ({
+  test("on /office a plain wheel zooms in whole steps; Ctrl + wheel too", async ({
     page,
   }) => {
     // Still poses, so the scene goes quiet and the camera snaps.
     await page.emulateMedia({ reducedMotion: "reduce" })
     await openOffice(page)
     await waitForIdleScene(page)
-    const canvas = (await officeView(page)
-      .getByTestId("office-canvas")
-      .boundingBox())!
-    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + 40)
-    const zoom = await officeZoom(page)
-    await page.mouse.wheel(0, 400)
-    await expect
-      .poll(() => page.evaluate(() => window.scrollY))
-      .toBeGreaterThan(0)
-    expect(await officeZoom(page)).toBe(zoom)
-
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
     const box = (await officeView(page)
       .getByTestId("office-canvas")
       .boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    const zoom = await officeZoom(page)
+    // Plain wheel: the page has nothing to scroll, so the office zooms.
+    await page.mouse.wheel(0, -120)
+    await expect.poll(() => officeZoom(page)).toBe(zoom + 1)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    await page.mouse.wheel(0, 120)
+    await expect.poll(() => officeZoom(page)).toBe(zoom)
+    // Ctrl + wheel (and pinch, which arrives as Ctrl + wheel) as well.
     await page.keyboard.down("Control")
     await page.mouse.wheel(0, -120)
     await page.keyboard.up("Control")
     await expect.poll(() => officeZoom(page)).toBe(zoom + 1)
     expect(Number.isInteger(await officeZoom(page))).toBe(true)
-    expect(await page.evaluate(() => window.scrollY)).toBe(0)
     // The zoom buttons still work.
     await page.getByRole("button", { name: "Zoom out" }).click()
     await expect.poll(() => officeZoom(page)).toBe(zoom)
+    // A wheel over a panel never reaches the canvas.
+    const team = (await page
+      .getByRole("complementary", { name: "Team" })
+      .boundingBox())!
+    await page.mouse.move(team.x + team.width / 2, team.y + 40)
+    await page.mouse.wheel(0, -120)
+    await page.waitForTimeout(300)
+    expect(await officeZoom(page)).toBe(zoom)
+  })
+
+  test("other pages still scroll normally", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await page.goto("/brand")
+    await page.mouse.move(640, 400)
+    await page.mouse.wheel(0, 600)
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(0)
   })
 
   test("the team heading says Team; roles aren't repeated", async ({
@@ -252,7 +276,9 @@ test.describe("labels, wheel, heading and roles", () => {
     await member(page, "Pixel").click()
     const card = officeView(page).locator("[data-status-card]")
     await expect(card.locator("[data-card-role]")).toHaveText("Video Creator")
+    await openDetails(page)
     await expect(page.locator("[data-panel-role]")).toHaveText("Video Creator")
+    await page.keyboard.press("Escape")
     await member(page, "Scout").click()
     await expect(card.locator("[data-card-role]")).toHaveText(
       "Research Agent · Research",
@@ -288,7 +314,7 @@ function offlineState() {
   }
 }
 
-test("below 640 px the worker-offline banner is a pill that expands on tap", async ({
+test("the worker-offline notice is a pill under the top bar that expands", async ({
   page,
 }) => {
   await page.route(ENDPOINT, (route) =>
@@ -298,24 +324,50 @@ test("below 640 px the worker-offline banner is a pill that expands on tap", asy
       body: JSON.stringify(offlineState()),
     }),
   )
-  await page.setViewportSize({ width: 375, height: 812 })
-  await openOffice(page, { mode: "live" })
-  const banner = officeView(page).locator("[data-worker-offline]")
-  const pill = banner.getByRole("button", { name: "Worker offline" })
-  const details = banner.locator("#worker-offline-details")
-  await expect(pill).toBeVisible()
-  await expect(details).toBeHidden()
-  const pillBox = (await pill.boundingBox())!
-  expect(pillBox.height).toBeLessThanOrEqual(28)
-  await pill.click()
-  await expect(pill).toHaveAttribute("aria-expanded", "true")
-  await expect(details).toBeVisible()
-  await expect(details).toContainText("yarn worker:start")
-  await pill.click()
-  await expect(details).toBeHidden()
+  for (const size of [
+    { width: 375, height: 667 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    await openOffice(page, { mode: "live" })
+    const banner = officeView(page).locator("[data-worker-offline]")
+    const pill = banner.getByRole("button", { name: "Worker offline" })
+    const details = banner.locator("#worker-offline-details")
+    await expect(pill).toBeVisible()
+    await expect(details).toBeHidden()
+    expect((await pill.boundingBox())!.height).toBeLessThanOrEqual(28)
+    await pill.click()
+    await expect(pill).toHaveAttribute("aria-expanded", "true")
+    await expect(details).toBeVisible()
+    await expect(details).toContainText("yarn worker:start")
+    await pill.click()
+    await expect(details).toBeHidden()
+  }
+})
 
-  // From 640 px up: the full banner, no pill.
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await expect(pill).toBeHidden()
-  await expect(details).toBeVisible()
+test("worker offline: a break the owner starts still happens across polls", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  let polls = 0
+  await page.route(ENDPOINT, (route) => {
+    polls++
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(offlineState()),
+    })
+  })
+  await openOffice(page, { mode: "live" })
+  await expect(officeView(page).locator("[data-worker-offline]")).toBeVisible()
+  await openDetails(page, "Pixel")
+  await page.getByRole("button", { name: "Visit the pantry" }).click()
+  const location = page.locator("[data-location]")
+  await expect(location).toHaveText("Pantry · coffee island")
+  const before = polls
+  await expect
+    .poll(() => polls, { timeout: 20_000 })
+    .toBeGreaterThan(before + 1)
+  // Two more polls later, Pixel is still on the break.
+  await expect(location).toHaveText("Pantry · coffee island")
 })

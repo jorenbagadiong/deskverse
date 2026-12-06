@@ -13,6 +13,8 @@ import {
   expect,
   member,
   noHorizontalOverflow,
+  openDetails,
+  showTeam,
   officeStats,
   officeView,
   openOffice,
@@ -70,6 +72,7 @@ const seeded = {
   reference: "",
   runId: "",
   scoutRunning: "",
+  pixelRunning: "",
 }
 
 test.describe.configure({ mode: "serial" })
@@ -126,6 +129,8 @@ test.beforeAll(async () => {
   // Scout: one product researched, one in progress (progress 1 / 2).
   await task("scout.research", "completed")
   seeded.scoutRunning = await task("scout.research", "running")
+  // Pixel is rendering (the Follow handoffs test finishes it).
+  seeded.pixelRunning = await task("pixel.render", "running")
   // Quill needs the owner.
   await task(
     "quill.script",
@@ -184,7 +189,9 @@ test("Live is the default: statuses, card and tooltip match the seeded runs", as
     "1",
   )
   await expect(card(page).getByText("Working", { exact: true })).toBeVisible()
-  // Simulated controls are hidden in Live.
+  await shot(page, "live-status-card")
+  // The drawer (More): simulated controls are hidden in Live.
+  await openDetails(page)
   await expect(
     page.getByText("Live: statuses come from your tickets."),
   ).toBeVisible()
@@ -194,7 +201,10 @@ test("Live is the default: statuses, card and tooltip match the seeded runs", as
   await expect(
     page.getByRole("heading", { name: "Set state directly" }),
   ).toHaveCount(0)
-  await shot(page, "live-status-card")
+  await shot(page, "drawer-open")
+  // Escape closes the drawer first, then the card.
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toBeVisible()
 
   // Tooltip on hover agrees.
   await card(page).getByRole("button", { name: /Close/ }).click()
@@ -316,7 +326,7 @@ test("the toggle switches to Demo (simulated controls) and back, announcing it",
   await expect(modeButton(page, "Demo")).toBeChecked()
   const region = page.locator("p[aria-live='polite'].sr-only").first()
   await expect(region).toHaveText("Demo mode: statuses are simulated.")
-  await member(page, "Quill").click()
+  await openDetails(page, "Quill")
   await expect(
     page.getByRole("heading", { name: "Simulated actions" }),
   ).toBeVisible()
@@ -372,15 +382,65 @@ test("endpoint timing and payload over HTTP (seeded database)", async ({
   expect(times[95]).toBeLessThan(500)
 })
 
+test("Follow handoffs: the camera glides after a handoff walk, then comes back", async ({
+  page,
+}) => {
+  await openOffice(page, { mode: "live" })
+  await expect(
+    officeView(page).locator("[data-live-tag]").first(),
+  ).toContainText("updated")
+  const cameraAt = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __deskverseOffice: { camera: { cx: number; cy: number } }
+          }
+        ).__deskverseOffice.camera,
+    )
+  await page.waitForTimeout(800)
+  const before = await cameraAt()
+  await page.getByRole("switch", { name: /Follow handoffs/ }).click()
+  await pool.query(
+    `UPDATE worker_tasks SET status = 'completed', lease_owner = NULL, lease_expires_at = NULL,
+       finished_at = now() + interval '3 seconds', updated_at = now() + interval '1 hour' WHERE id = $1`,
+    [seeded.pixelRunning],
+  )
+  // Pixel celebrates, then walks to Vera's door: the camera goes along…
+  await expect
+    .poll(async () => (await cameraAt()).cx, { timeout: 30_000 })
+    .not.toBeCloseTo(before.cx, 0)
+  // …and comes back once the walk is over.
+  await expect
+    .poll(
+      async () => {
+        const now = await cameraAt()
+        return Math.abs(now.cx - before.cx) + Math.abs(now.cy - before.cy)
+      },
+      { timeout: 40_000 },
+    )
+    .toBeLessThan(1)
+})
+
 for (const width of [375, 768] as const)
   test(`fits ${width} px in Live mode`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 1024 })
     await openOffice(page, { mode: "live" })
+    // Phones keep Live/Demo in the "⋯" menu.
+    if (width < 768)
+      await page.getByRole("button", { name: "Office menu" }).click()
     await expect(modeButton(page, "Live")).toBeVisible()
+    if (width < 768) await page.keyboard.press("Escape")
     await expect(
       officeView(page).locator("[data-live-tag]").first(),
     ).toContainText("updated")
     expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(0)
+    expect(
+      await page.evaluate(
+        () => document.scrollingElement!.scrollHeight <= innerHeight,
+      ),
+    ).toBe(true)
+    await showTeam(page)
     await member(page, "Scout").click()
     await expect(card(page)).toBeVisible()
     await expect(card(page)).toBeInViewport()

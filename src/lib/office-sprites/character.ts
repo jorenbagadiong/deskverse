@@ -33,6 +33,12 @@ export type Anim =
   | "carry"
   /** Standing with a coffee mug, sipping (pantry). */
   | "drink"
+  /** Phase 3 idle habits: a stretch at the desk, looking out of the window,
+   * a nap on Ledger's beanbag, a wave from the desk to a visitor. */
+  | "stretch"
+  | "look"
+  | "nap"
+  | "sitwave"
 
 /** Frames per animation (sprite frames, not render frames). */
 export const FRAMES: Record<Anim, number> = {
@@ -46,6 +52,10 @@ export const FRAMES: Record<Anim, number> = {
   sleep: 2,
   carry: 8,
   drink: 6,
+  stretch: 4,
+  look: 4,
+  nap: 2,
+  sitwave: 4,
 }
 
 /** Sprite frames per second for each animation. */
@@ -60,6 +70,10 @@ export const FPS: Record<Anim, number> = {
   sleep: 1.5,
   carry: 10,
   drink: 3,
+  stretch: 2,
+  look: 1.5,
+  nap: 1,
+  sitwave: 8,
 }
 
 export type EyeShape =
@@ -107,6 +121,7 @@ type ArmPose =
   | "cup-low"
   | "cup-mid"
   | "cup-high"
+  | "shade"
 
 type Pose = {
   /** Whole-body vertical offset (bob, jump). */
@@ -169,6 +184,44 @@ export function poseFor(anim: Anim, frame: number): Pose {
         prop: false,
       }
     }
+    case "stretch": {
+      // Seated: arms go up, the body lifts a pixel at the top, and back down.
+      const up = f === 1 || f === 2
+      return {
+        ...STAND,
+        seated: true,
+        dy: f === 2 ? 2 : 3,
+        arms: up ? { back: "up", front: "up" } : { back: "lap", front: "lap" },
+        prop: false,
+      }
+    }
+    case "look":
+      // Standing at the window, a hand shading the eyes, breathing.
+      return {
+        ...STAND,
+        dy: f >= 2 ? 1 : 0,
+        arms: { back: "down", front: "shade" },
+        prop: false,
+      }
+    case "nap":
+      // Sunk deep into the beanbag, head nodding with each breath.
+      return {
+        ...STAND,
+        seated: true,
+        dy: 5,
+        headDy: f === 1 ? 2 : 1,
+        arms: { back: "lap", front: "lap" },
+        prop: false,
+      }
+    case "sitwave":
+      // Seated at the desk, waving to a colleague who dropped by.
+      return {
+        ...STAND,
+        seated: true,
+        dy: 3,
+        arms: { back: "lap", front: f % 2 ? "wave-a" : "wave-b" },
+        prop: false,
+      }
     case "walk": {
       // Distance-driven cycle: legs scissor, arms swing opposite, bob on contact.
       const swing = [0, 1, 2, 1, 0, -1, -2, -1][f]
@@ -513,6 +566,16 @@ function drawArm(c: Ctx, side: "back" | "front") {
       if (c.back) drawCup(c)
       break
     }
+    case "shade": {
+      // Forearm up across the brow, hand flat over the eyes.
+      for (let y = -6; y < 1; y++) {
+        const isHand = y <= -6
+        const x = ax + (y < -3 ? -1 : 0) + (y < -5 ? -1 : 0)
+        set(g, x, ty + y, isHand ? K.skin : sleeve)
+        set(g, x + 1, ty + y, isHand ? K.skinShade : sleeveShade)
+      }
+      break
+    }
     case "wave-a":
     case "wave-b": {
       const sway = pose === "wave-a" ? 0 : 1
@@ -552,31 +615,58 @@ function cup(g: Grid, x: number, y: number) {
 function drawFolder(c: Ctx) {
   const { g, tx, ty, back } = c
   if (back) {
-    for (let y = 2; y <= 5; y++) {
-      set(g, tx - 2, ty + y, K.folder)
-      set(g, tx - 1, ty + y, K.folderShade)
-      set(g, tx + TORSO_W, ty + y, K.folder)
-      set(g, tx + TORSO_W + 1, ty + y, K.folderShade)
-    }
+    // From behind: wide edges past both sides of the torso, outlined.
+    for (let y = 1; y <= 6; y++)
+      for (const [x, inner] of [
+        [tx - 3, false],
+        [tx - 2, true],
+        [tx - 1, true],
+        [tx + TORSO_W, true],
+        [tx + TORSO_W + 1, true],
+        [tx + TORSO_W + 2, false],
+      ] as const)
+        set(
+          g,
+          x,
+          ty + y,
+          !inner || y === 1 || y === 6
+            ? K.outline
+            : y === 2
+              ? K.folderHi
+              : K.folder,
+        )
     return
   }
-  const x0 = tx - 1
-  const y0 = ty + 2
-  for (let y = 0; y < 5; y++)
-    for (let x = 0; x < TORSO_W + 2; x++)
+  // In front: 14 × 7 with its own dark edge (the silhouette outline adds a
+  // second pixel, so it reads at 1×), a bright highlight and a shaded base.
+  const w = TORSO_W + 4
+  const h = 7
+  const x0 = tx - 2
+  const y0 = ty + 1
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1
       set(
         g,
         x0 + x,
         y0 + y,
-        y === 4 || x === TORSO_W + 1 ? K.folderShade : K.folder,
+        edge
+          ? K.outline
+          : y === 1
+            ? K.folderHi
+            : y === h - 2 || x === w - 2
+              ? K.folderShade
+              : K.folder,
       )
+    }
   // The tab, and a sheet of paper peeking out of the top.
-  for (let x = 1; x <= 3; x++) set(g, x0 + x, y0 - 1, K.folder)
-  for (let x = 5; x <= 9; x++) set(g, x0 + x, y0 - 1, K.white)
+  for (let x = 1; x <= 4; x++) set(g, x0 + x, y0 - 1, K.outline)
+  for (let x = 2; x <= 3; x++) set(g, x0 + x, y0 - 1, K.folderHi)
+  for (let x = 6; x <= 10; x++) set(g, x0 + x, y0 - 1, K.white)
   // Hands on both sides.
-  for (const x of [x0 - 1, x0 + TORSO_W + 2]) {
-    set(g, x, y0 + 1, K.skin)
-    set(g, x, y0 + 2, K.skinShade)
+  for (const x of [x0 - 1, x0 + w]) {
+    set(g, x, y0 + 2, K.skin)
+    set(g, x, y0 + 3, K.skinShade)
   }
 }
 
@@ -889,6 +979,12 @@ export function characterFrame(
   drawHair(c)
   drawProp(c)
   if (!back) drawCup(c)
+  // The window gaze: a flat hand across the brow, over the face.
+  if (!back && pose.arms.front === "shade")
+    for (let x = 6; x <= 12; x++) {
+      set(body, c.hx + x, c.hy + 4, K.skin)
+      if (x >= 9) set(body, c.hx + x, c.hy + 3, K.skinShade)
+    }
   outline(body, K.outline)
   if (!back) drawFace(c, face)
   drawFrontDetails(c)

@@ -8,9 +8,11 @@ import {
   type OfficeEmployeeId,
   type ViewMode,
 } from "@/config/office"
+import type { Insets } from "@/lib/office-art/camera"
 import type { Theme } from "@/lib/office-art/palette"
 import type { LiveStore } from "@/lib/office-live"
 import type { Movement } from "@/lib/office-movement"
+import type { FolderDrop, Habit } from "@/lib/office-simulation"
 import { cn } from "@/lib/utils"
 
 import { OfficeRenderer, type FrameInfo } from "./renderer"
@@ -31,8 +33,14 @@ export type OfficeCanvasProps = {
   theme: Theme
   reducedMotion: boolean
   inboxCount: number
-  /** Live mode: who needs the owner (worried face, "!" bubble). */
-  attention: Partial<Record<OfficeEmployeeId, boolean>>
+  /** Live mode: who waits for the owner ("!") or an earlier step (padlock). */
+  waitingFor: Partial<Record<OfficeEmployeeId, "you" | "blocked">>
+  habits: Partial<Record<OfficeEmployeeId, Habit>>
+  drops: FolderDrop[]
+  /** Follow handoffs: who the camera glides after, or null. */
+  follow: OfficeEmployeeId | null
+  /** Space the overlay panels take (CSS px); the camera uses the rest. */
+  insets: Insets
   live: React.RefObject<LiveStore>
   cameraRef: React.Ref<CameraApi>
   onSelect: (id: OfficeEmployeeId | null) => void
@@ -63,7 +71,11 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     theme,
     reducedMotion,
     inboxCount,
-    attention,
+    waitingFor,
+    habits,
+    drops,
+    follow,
+    insets,
     live,
     cameraRef,
     onSelect,
@@ -117,13 +129,28 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     const person = selected.current ? info.people[selected.current] : null
     if (card && person) {
       // Beside the employee; flips sides near the edge, stays inside the view.
+      // Within the free area between the panels.
       const w = card.offsetWidth
       const h = card.offsetHeight
       const gap = 14 * Math.max(1, info.zoom / 2)
+      const left = info.insets.left + 8
+      const right = info.width - info.insets.right - 8
+      const top = info.insets.top + 8
+      const bottom = info.height - info.insets.bottom - 8
+      // Beside them (right, else left); if neither side has room, above or
+      // below them instead, so the card never covers the character.
       let x = person.x + gap
-      if (x + w > info.width - 8) x = person.x - gap - w
-      x = Math.max(8, Math.min(info.width - w - 8, x))
-      const y = Math.max(8, Math.min(info.height - h - 8, person.top - 10))
+      let y = person.top - 10
+      if (x + w > right) x = person.x - gap - w
+      if (x < left) {
+        x = person.x - w / 2
+        y =
+          person.top - 12 - h >= top
+            ? person.top - 12 - h
+            : person.y + 26 * Math.max(1, info.zoom / 2)
+      }
+      x = Math.max(left, Math.min(right - w, x))
+      y = Math.max(top, Math.min(bottom - h, y))
       card.style.setProperty("--card-x", `${x.toFixed(1)}px`)
       card.style.setProperty("--card-y", `${y.toFixed(1)}px`)
       card.dataset.side = x < person.x ? "left" : "right"
@@ -182,7 +209,10 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
       view,
       reducedMotion,
       inboxCount,
-      attention,
+      waitingFor,
+      habits,
+      drops,
+      follow,
     })
   }, [
     statuses,
@@ -193,8 +223,15 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     view,
     reducedMotion,
     inboxCount,
-    attention,
+    waitingFor,
+    habits,
+    drops,
+    follow,
   ])
+
+  useEffect(() => {
+    renderer.current?.setInsets(insets)
+  }, [insets])
 
   useImperativeHandle(
     cameraRef,
@@ -281,17 +318,14 @@ export default function OfficeCanvas(props: OfficeCanvasProps) {
     }
   }
 
-  // A plain wheel scrolls the page (no scroll trap). Ctrl/Cmd + wheel, which
-  // is also how trackpad pinches arrive, zooms the office one whole step at
-  // a time; that needs a non-passive listener to stop the browser zooming.
+  // The office fills the window and the page never scrolls (DV-002C Phase
+  // 3), so the wheel zooms one whole step at a time: plain, Ctrl/Cmd + wheel
+  // and trackpad pinches (which arrive as Ctrl + wheel) alike. A non-passive
+  // listener keeps the browser from zooming the page instead.
   useEffect(() => {
     const el = canvas.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) {
-        wheel.current = 0
-        return
-      }
       e.preventDefault()
       wheel.current += e.deltaY
       if (Math.abs(wheel.current) < WHEEL_STEP) return

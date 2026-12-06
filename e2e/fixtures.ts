@@ -89,14 +89,62 @@ export async function openOffice(
       ((window as unknown as { __deskverseOffice?: OfficeStats })
         .__deskverseOffice?.frames ?? 0) > 0,
   )
+  // The Team panel (with the switches) is a side panel, a collapsed strip
+  // or a bottom sheet depending on the width (DV-002C Phase 3).
+  await showTeam(page)
   // Free roam is on by default; most tests want everyone to stay put.
   if (!roam) {
     const roamSwitch = page.getByRole("switch", { name: /Free roam/ })
     if (await roamSwitch.isChecked()) await roamSwitch.click()
     await expect(roamSwitch).not.toBeChecked()
   }
-  // Back to the office (the switch sits below it).
-  await page.evaluate(() => window.scrollTo(0, 0))
+  // Phones: put the Team sheet away again (the default view).
+  const closeTeam = page.getByRole("button", { name: "Close Team" })
+  if (await closeTeam.isVisible()) await closeTeam.click()
+}
+
+/**
+ * Makes the Team list visible: expands the collapsed strip (768–1279 px) or
+ * opens the Team bottom sheet (< 768 px). Wide screens show it already.
+ */
+export async function showTeam(page: Page) {
+  const list = page.getByRole("radiogroup", { name: /Team/ })
+  if (await list.isVisible()) return
+  const expand = page.getByRole("button", { name: "Expand Team" })
+  if (await expand.isVisible()) await expand.click()
+  else
+    await page
+      .getByRole("navigation", { name: "Office panels" })
+      .getByRole("button", { name: "Team" })
+      .click()
+  await expect(list).toBeVisible()
+}
+
+/** The detail drawer (or, on phones, the Details bottom sheet). */
+export const detailsPanel = (page: Page) =>
+  page.getByRole("complementary", { name: "Details" })
+
+/**
+ * Opens the detail drawer: selects `name` from the Team list (if given),
+ * then presses More on the status card.
+ */
+export async function openDetails(page: Page, name?: string) {
+  if (name) {
+    await showTeam(page)
+    await member(page, name).click()
+  }
+  if (await detailsPanel(page).isVisible()) return
+  await officeView(page)
+    .locator("[data-status-card]")
+    .getByRole("button", { name: "More" })
+    .click()
+  await expect(detailsPanel(page)).toBeVisible()
+}
+
+/** Closes the drawer (Escape closes it before the card). */
+export async function closeDetails(page: Page) {
+  await page.keyboard.press("Escape")
+  await expect(detailsPanel(page)).toHaveCount(0)
 }
 
 /** Frames the office renderer has drawn so far. */

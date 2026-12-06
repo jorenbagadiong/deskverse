@@ -89,14 +89,25 @@ export type BubbleKind =
   | "sleep"
   /** Live: the owner is needed ("!" on amber). */
   | "attention"
+  /** Live: blocked by an earlier step (a padlock). */
+  | "blocked"
 
+/** What a waiting employee waits for (Live): the owner, or an earlier step. */
+export type WaitingFor = "you" | "blocked" | null
+
+/**
+ * The bubble over someone's head. Needs-you and blocked differ by shape, not
+ * just color: "!" for the owner, a padlock for an earlier step.
+ */
 export function bubbleFor(
   status: EmployeeStatus,
   sleeping: boolean,
-  attention = false,
+  waitingFor: WaitingFor | boolean = null,
 ): BubbleKind | null {
   if (sleeping) return "sleep"
-  if (attention && status !== "failed") return "attention"
+  const waits = waitingFor === true ? "you" : waitingFor || null
+  if (waits && status !== "failed")
+    return waits === "blocked" ? "blocked" : "attention"
   if (status === "idle") return null
   return status
 }
@@ -108,6 +119,7 @@ const BUBBLE_FILL: Record<BubbleKind, ColorName> = {
   failed: "red",
   sleep: "plaque",
   attention: "amber",
+  blocked: "plaque",
 }
 
 /** A small speech bubble with a glyph (never color alone). 13×13. */
@@ -125,7 +137,10 @@ export function bubbleGrid(kind: BubbleKind, frame: number): Grid {
   set(g, 5, 10, fill)
   set(g, 6, 10, fill)
   set(g, 6, 11, fill)
-  const ink = kind === "working" || kind === "sleep" ? C.text : C.paper
+  const ink =
+    kind === "working" || kind === "sleep" || kind === "blocked"
+      ? C.text
+      : C.paper
   switch (kind) {
     case "working":
       // Typing dots, one lit per frame.
@@ -182,6 +197,22 @@ export function bubbleGrid(kind: BubbleKind, frame: number): Grid {
     case "sleep":
       drawText(g, "Z", 3 + (frame % 2), 3, ink)
       break
+    case "blocked":
+      // A padlock: a shackle arch over a solid body with a keyhole.
+      for (const [x, y] of [
+        [5, 2],
+        [6, 2],
+        [7, 2],
+        [4, 3],
+        [8, 3],
+        [4, 4],
+        [8, 4],
+      ])
+        set(g, x, y, ink)
+      for (let y = 5; y <= 8; y++)
+        for (let x = 3; x <= 9; x++)
+          set(g, x, y, x === 6 && (y === 6 || y === 7) ? fill : ink)
+      break
   }
   outline(g, C.outline)
   return g
@@ -213,6 +244,24 @@ export function badgeGrid(count: number): Grid {
       if (!corner) set(g, x, y, count > 0 ? C.red : C.screenOff)
     }
   drawText(g, text, 3, 2, C.paper)
+  outline(g, C.outline)
+  return g
+}
+
+/**
+ * The folder that lands on a receiver's desk when the sender was too busy to
+ * walk it over (Live handoffs, DV-002C Phase 3). 11×9, outlined.
+ */
+export function droppedFolderGrid(): Grid {
+  const w = 11
+  const h = 9
+  const g = createGrid(w, h)
+  for (let y = 2; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++)
+      set(g, x, y, y === 3 ? C.paper : y >= h - 3 ? C.boxL : C.glowGold)
+  // Tab and a sheet of paper.
+  for (let x = 1; x <= 4; x++) set(g, x, 1, C.glowGold)
+  for (let x = 5; x <= 8; x++) set(g, x, 1, C.paper)
   outline(g, C.outline)
   return g
 }

@@ -1,7 +1,11 @@
 import { Info } from "lucide-react"
 
 import { EmployeeAvatar } from "@/components/employees/employee-card"
-import { StatusBadge } from "@/components/employees/status-badge"
+import {
+  StatusBadge,
+  type StatusDetail,
+} from "@/components/employees/status-badge"
+import type { Insets } from "@/lib/office-art/camera"
 import type { EmployeeStatus } from "@/config/employee-status"
 import {
   officeEmployees,
@@ -36,7 +40,13 @@ export function OfficeMap({
   selectedId,
   onSelect,
   notice,
+  details = {},
+  insets,
 }: {
+  /** Live: "Needs you" or "Blocked" for waiting colleagues. */
+  details?: Partial<Record<OfficeEmployeeId, StatusDetail>>
+  /** The overlay panels' space: the plan stays in the free area between them. */
+  insets?: Insets
   statuses: Record<OfficeEmployeeId, EmployeeStatus>
   movement?: Record<OfficeEmployeeId, Movement>
   selectedId: OfficeEmployeeId | null
@@ -62,7 +72,20 @@ export function OfficeMap({
     : []
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4 pt-14 pb-20 sm:p-6 sm:pt-14 sm:pb-20">
+    <div
+      data-floor-plan=""
+      className="flex h-full flex-col gap-3 overflow-y-auto p-4 pt-14 pb-20 sm:p-6 sm:pt-14 sm:pb-20"
+      style={
+        insets
+          ? {
+              paddingTop: insets.top + 8,
+              paddingRight: insets.right + 12,
+              paddingBottom: insets.bottom + 12,
+              paddingLeft: insets.left + 12,
+            }
+          : undefined
+      }
+    >
       {notice ? (
         <p className="flex items-start gap-2 rounded-lg bg-surface/90 p-3 text-sm ring-1 ring-border">
           <Info
@@ -130,7 +153,10 @@ export function OfficeMap({
                         </span>
                       </span>
                     </span>
-                    <StatusBadge status={statuses[owner.id]} />
+                    <StatusBadge
+                      status={statuses[owner.id]}
+                      detail={details[owner.id]}
+                    />
                     {movement &&
                     activityOf(movement[owner.id]) !== "at-desk" ? (
                       <span className="text-xs text-muted-foreground">

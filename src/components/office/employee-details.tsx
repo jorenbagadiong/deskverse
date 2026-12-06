@@ -58,7 +58,6 @@ export function EmployeeDetails({
   model,
   mode = "demo",
   updatedAt = null,
-  announcement = null,
   movement,
   moveOptions,
   onMove,
@@ -69,8 +68,6 @@ export function EmployeeDetails({
   /** Live: statuses come from the database; simulated controls are hidden. */
   mode?: OfficeMode
   updatedAt?: string | null
-  /** The latest office-wide announcement (mode switch, live change), if newer. */
-  announcement?: string | null
   status: EmployeeStatus | null
   /** The same view-model the status card reads, so the two never disagree. */
   model: StatusCardModel | null
@@ -147,7 +144,7 @@ export function EmployeeDetails({
     <section
       ref={root}
       aria-labelledby="employee-details-title"
-      className="rounded-2xl bg-card p-4 text-card-foreground shadow-flat ring-1 ring-border"
+      className="text-card-foreground"
     >
       {!employee || !status ? (
         <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
@@ -198,7 +195,11 @@ export function EmployeeDetails({
               <h3 className="text-sm font-medium">Current status</h3>
               <ModeTag mode={mode} updatedAt={updatedAt} />
             </div>
-            <StatusBadge data-status-badge="" status={status} />
+            <StatusBadge
+              data-status-badge=""
+              status={status}
+              detail={model?.statusDetail}
+            />
             <p className="text-xs text-muted-foreground">
               {statusMeta[status].description}
             </p>
@@ -316,14 +317,6 @@ export function EmployeeDetails({
           ) : null}
         </div>
       )}
-
-      {/* One polite announcement for selection and status changes. */}
-      <p aria-live="polite" className="sr-only">
-        {announcement ??
-          (employee && status
-            ? `${employee.name}: ${statusMeta[status].label} (${mode === "live" ? "live" : "simulated"} status). ${location ?? ""}`
-            : "")}
-      </p>
     </section>
   )
 }
