@@ -8,26 +8,16 @@ export const metadata: Metadata = {
   description: `A pixel-art office where the ${brand.name} AI team works: live from your tickets, or a simulated demo.`,
 }
 
+/**
+ * The full-screen office (DV-002C Phase 3): it fills the window below the
+ * site header and the page never scrolls. The introduction lives in the
+ * office's ⓘ popover; the heading stays for screen readers.
+ */
 export default function OfficePage() {
   return (
-    <div className="py-stack sm:py-10">
-      <header className="mx-auto mb-stack flex max-w-content flex-col gap-2 px-gutter sm:px-gutter-lg">
-        <p className="text-eyebrow text-primary uppercase">
-          DV-002C · Virtual office
-        </p>
-        <h1 className="text-headline">The {brand.name} office</h1>
-        <p className="max-w-2xl text-muted-foreground">
-          Meet the seven-person team in {brand.name} HQ: everyone has a private
-          glass-walled office, and the pantry, lounge and meeting room are down
-          the hall. Click anyone to see what they&apos;re doing. Live mode shows
-          what your tickets are really doing (read-only: the office never
-          changes anything); Demo mode simulates a day at the office.
-        </p>
-      </header>
-      {/* The simulation uses the full page width; cards sit below it. */}
-      <div className="mx-auto w-full max-w-[120rem] px-gutter sm:px-gutter-lg">
-        <OfficeExperience />
-      </div>
+    <div data-office-page="" className="w-full">
+      <h1 className="sr-only">The {brand.name} office</h1>
+      <OfficeExperience />
     </div>
   )
 }

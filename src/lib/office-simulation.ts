@@ -141,6 +141,22 @@ export type Handoff = {
   stop: string
 }
 
+/**
+ * A short idle habit (DV-002C Phase 3), shown for a few seconds: a stretch
+ * at the desk, or a wave between a visitor and their host.
+ */
+export type Habit = { seq: number; kind: "stretch" | "wave" }
+
+/**
+ * Finished work handed over without a walk (the sender was busy): a small
+ * folder lands on the receiver's desk (or the reception desk).
+ */
+export type FolderDrop = {
+  seq: number
+  from: OfficeEmployeeId
+  to: OfficeEmployeeId | "inbox"
+}
+
 /** Live positions of walkers, read from the canvas when an action is dispatched. */
 export type LiveLocations = Partial<Record<OfficeEmployeeId, LiveLocation>>
 
@@ -151,6 +167,10 @@ export type OfficeState = {
   live: OfficeLiveState | null
   handoffs: Partial<Record<OfficeEmployeeId, Handoff>>
   nextHandoffId: number
+  habits: Partial<Record<OfficeEmployeeId, Habit>>
+  drops: FolderDrop[]
+  /** Sequence numbers for habits and folder drops. */
+  nextSeq: number
   selectedId: OfficeEmployeeId | null
   /** Camera view: the whole office or one room. */
   view: ViewMode
@@ -219,12 +239,18 @@ export type OfficeAction =
       handoff: number
       from?: LiveLocation
     }
+  | { type: "habitDone"; id: OfficeEmployeeId; seq: number }
+  | { type: "dropDone"; seq: number }
 
 export const MAX_ACTIVITY = 4
 /** Recent entries kept per employee for the status card. */
 export const MAX_RECENT = 4
 /** Ambient ticks an employee stays at a roam stop before moving on. */
 export const BREAK_TICKS = 3
+/** Chance per free-roam tick that an idle colleague at their desk stretches. */
+export const STRETCH_CHANCE = 0.35
+/** Folder drops kept at once (older ones have landed already). */
+export const MAX_DROPS = 4
 
 /** Demo mode's simulated starting statuses. */
 const demoStatuses = () =>
@@ -248,6 +274,9 @@ export function createInitialOfficeState(
     live: null,
     handoffs: {},
     nextHandoffId: 1,
+    habits: {},
+    drops: [],
+    nextSeq: 1,
     selectedId: null,
     view: "office",
     statuses: mode === "live" ? idleStatuses() : demoStatuses(),
@@ -341,6 +370,8 @@ function walkTo(
   if (current.kind === "at" && current.node === target) return state
   if (current.kind === "walking" && current.target === target) return state
   const name = getOfficeEmployee(id).name
+  // Getting up ends any habit (a stretch, a wave).
+  state = dropHabit(state, id)
 
   if (instant) {
     const next = {
@@ -426,7 +457,7 @@ function applyStatus(
   instant?: boolean,
 ): OfficeState {
   const changed = {
-    ...state,
+    ...dropHabit(state, id),
     statuses: { ...state.statuses, [id]: status },
   }
   let next = message
@@ -439,6 +470,45 @@ function applyStatus(
     next = moveTo(next, id, "desk", from, instant)
   }
   return next
+}
+
+function dropHabit(state: OfficeState, id: OfficeEmployeeId): OfficeState {
+  if (!state.habits[id]) return state
+  const habits = { ...state.habits }
+  delete habits[id]
+  return { ...state, habits }
+}
+
+function startHabit(
+  state: OfficeState,
+  id: OfficeEmployeeId,
+  kind: Habit["kind"],
+): OfficeState {
+  return {
+    ...state,
+    habits: { ...state.habits, [id]: { seq: state.nextSeq, kind } },
+    nextSeq: state.nextSeq + 1,
+  }
+}
+
+/**
+ * One seeded roll per free-roam tick: maybe one idle colleague at their desk
+ * (not already doing something) stretches.
+ */
+function maybeStretch(state: OfficeState): OfficeState {
+  const candidates = officeEmployees.filter(
+    (e) =>
+      mayRoam(state, e.id) &&
+      isAtDesk(state.movement[e.id], e.id) &&
+      !state.habits[e.id],
+  )
+  if (candidates.length === 0) return state
+  const { value, seed } = nextRandom(state.seed)
+  const next = { ...state, seed }
+  if (value >= STRETCH_CHANCE) return next
+  const pick =
+    candidates[Math.floor((value / STRETCH_CHANCE) * candidates.length)]
+  return startHabit(next, pick.id, "stretch")
 }
 
 function dropHandoff(state: OfficeState, id: OfficeEmployeeId): OfficeState {
@@ -465,14 +535,16 @@ export function liveStatusMessage(id: OfficeEmployeeId, entry: LiveEmployee) {
 /**
  * Decision 2: someone who needs the owner waits at the reception inbox (two
  * spots), else at their own door; once it's resolved they walk back. People
- * whose status keeps them at the desk (working, failed, blocked, and the
- * pipeline while the worker is offline) head back to it.
+ * whose status keeps them at the desk (working, failed, blocked) head back
+ * to it. The worker being offline is not such a status: it only stops
+ * automatic free roam (mayRoam), so a break the owner sends Scout, Quill,
+ * Pixel or Vera on runs its normal course instead of being undone on every
+ * live update.
  */
 function placeLive(
   state: OfficeState,
   id: OfficeEmployeeId,
   entry: LiveEmployee,
-  pinned: boolean,
   from?: LiveLocation,
   instant?: boolean,
 ): OfficeState {
@@ -496,8 +568,7 @@ function placeLive(
   const stays =
     entry.status === "working" ||
     entry.status === "failed" ||
-    entry.status === "waiting" ||
-    pinned
+    entry.status === "waiting"
   if (stays && !isAtDesk(m, id) && !isHeadingTo(m, "desk")) {
     return moveTo(dropHandoff(state, id), id, "desk", from, instant)
   }
@@ -526,12 +597,24 @@ function startHandoff(
     entry.status === "failed" ||
     entry.destination !== "desk" ||
     !!state.handoffs[id]
-  if (stays)
-    return log(state, {
+  if (stays) {
+    // Too busy to walk (not reduced motion): the folder lands on the
+    // receiver's desk instead. Walks are never queued.
+    const dropped: OfficeState = instant
+      ? state
+      : {
+          ...state,
+          drops: [...state.drops, { seq: state.nextSeq, from: id, to }].slice(
+            -MAX_DROPS,
+          ),
+          nextSeq: state.nextSeq + 1,
+        }
+    return log(dropped, {
       employeeId: id,
       kind: "status",
       message: `${name} handed ${what} over to ${toName}.`,
     })
+  }
   return log(
     {
       ...state,
@@ -692,6 +775,17 @@ export function officeReducer(
                 },
               }
             : dropHandoff(next, action.id)
+      // Dropping by a colleague's office: a wave between visitor and host
+      // (the host only if they're idle at their desk).
+      if (getNode(m.target).spot === "visit") {
+        next = startHabit(next, action.id, "wave")
+        const host = m.target.slice("visit:".length) as OfficeEmployeeId
+        if (
+          next.statuses[host] === "idle" &&
+          isAtDesk(next.movement[host], host)
+        )
+          next = startHabit(next, host, "wave")
+      }
       return log(next, {
         employeeId: action.id,
         kind: "movement",
@@ -706,7 +800,7 @@ export function officeReducer(
     case "ambientTick": {
       if (!state.wander) return state
       const tick = state.tick + 1
-      let next: OfficeState = { ...state, tick }
+      let next: OfficeState = maybeStretch({ ...state, tick })
       // 1. Someone who has stayed at a roam stop long enough moves on: back
       //    to their office, or on to another reason to be up.
       const done = officeEmployees.find((e) => {
@@ -749,6 +843,8 @@ export function officeReducer(
         mode: action.mode,
         live: null,
         handoffs: {},
+        habits: {},
+        drops: [],
         statuses: action.mode === "demo" ? demoStatuses() : idleStatuses(),
       }
       // Leave Live-only spots; anyone whose new status needs the desk goes back.
@@ -790,10 +886,7 @@ export function officeReducer(
           (entry.status === "working" || entry.status === "failed")
         )
           next = dropHandoff(next, id)
-        const pinned =
-          !live.worker.online &&
-          (STAGE_EMPLOYEES as OfficeEmployeeId[]).includes(id)
-        next = placeLive(next, id, entry, pinned, from, action.instant)
+        next = placeLive(next, id, entry, from, action.instant)
         if (handoffs.has(id))
           next = startHandoff(next, id, entry, action.instant)
       }
@@ -831,5 +924,13 @@ export function officeReducer(
         false,
       )
     }
+    case "habitDone": {
+      const h = state.habits[action.id]
+      return h && h.seq === action.seq ? dropHabit(state, action.id) : state
+    }
+    case "dropDone":
+      return state.drops.some((d) => d.seq === action.seq)
+        ? { ...state, drops: state.drops.filter((d) => d.seq !== action.seq) }
+        : state
   }
 }

@@ -156,20 +156,20 @@ describe("carry and drink (DV-002C Phase 2)", () => {
   it("draws the same pixels every time (golden fingerprints)", () => {
     const golden = {
       "carry SE": [
-        "02455799",
-        "112ded2c",
-        "4571af12",
-        "112ded2c",
-        "02455799",
-        "8147291e",
+        "d9dbe4f5",
+        "844a8638",
+        "e0b54dd6",
+        "844a8638",
+        "d9dbe4f5",
+        "d89a548a",
       ],
       "carry NE": [
-        "9d124738",
-        "4799e1bd",
-        "d3093eeb",
-        "4799e1bd",
-        "9d124738",
-        "1f47f149",
+        "6df8dcdf",
+        "8c3279c2",
+        "287f2a88",
+        "8c3279c2",
+        "6df8dcdf",
+        "6218df56",
       ],
       "drink SE": [
         "882fa4c2",

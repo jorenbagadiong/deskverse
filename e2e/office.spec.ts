@@ -8,6 +8,9 @@ import {
   openOffice,
   ROOM_VIEWS,
   SEVEN,
+  closeDetails,
+  detailsPanel,
+  openDetails,
   setDirectState,
   test,
   trackExternalRequests,
@@ -50,7 +53,6 @@ test.describe("2D office (desktop)", () => {
     await openOffice(page)
     for (const name of SEVEN) {
       await member(page, name).click()
-      await expect(page.locator("#employee-details-title")).toHaveText(name)
       await expect(card(page)).toHaveAttribute(
         "data-status-card",
         name.toLowerCase(),
@@ -74,7 +76,6 @@ test.describe("2D office (desktop)", () => {
       await expect(member(page, name)).toBeFocused()
     }
     await page.keyboard.press("Enter")
-    await expect(page.locator("#employee-details-title")).toHaveText("Vera")
     await expect(card(page)).toHaveAttribute("data-status-card", "vera")
     const outline = await page.evaluate(
       () => getComputedStyle(document.activeElement as Element).outlineStyle,
@@ -93,11 +94,10 @@ test.describe("2D office (desktop)", () => {
     await waitForCameraSettled(page)
     const at = await bodyPoint(page, "Pixel")
     await page.mouse.click(at.x, at.y)
-    await expect(page.locator("#employee-details-title")).toHaveText("Pixel")
     await expect(card(page)).toHaveAttribute("data-status-card", "pixel")
-    // A click on empty floor (top-left corner of the view) closes it.
+    // A click on empty floor (the free area, clear of every panel) closes it.
     const view = (await officeView(page).boundingBox())!
-    await page.mouse.click(view.x + 40, view.y + view.height / 2)
+    await page.mouse.click(view.x + view.width / 2, view.y + 72)
     await expect(card(page)).toHaveCount(0)
   })
 
@@ -121,13 +121,17 @@ test.describe("2D office (desktop)", () => {
     page,
   }) => {
     await openOffice(page)
-    await member(page, "Vera").click()
+    await openDetails(page, "Vera")
     const panelTask = await page.locator("[data-status-message]").textContent()
+    const panelLocation = await page.locator("[data-location]").textContent()
+    // The drawer stands in for the card; closing it brings the card back.
+    await expect(card(page)).toHaveCount(0)
+    await closeDetails(page)
     await expect(card(page).locator("[data-card-right-now]")).toHaveText(
       panelTask!.replace("Simulated task: ", ""),
     )
     await expect(card(page).locator("[data-card-location]")).toHaveText(
-      (await page.locator("[data-location]").textContent()) ?? "",
+      panelLocation ?? "",
     )
     await expect(
       card(page).getByRole("link", { name: /Approval inbox/ }),
@@ -136,16 +140,15 @@ test.describe("2D office (desktop)", () => {
       .getByRole("button", { name: /Close Vera's status card/ })
       .click()
     await expect(card(page)).toHaveCount(0)
-    await expect(page.locator("#employee-details-title")).toHaveText(
-      "No employee selected",
-    )
+    // Closing the card ends the selection: no drawer either.
+    await expect(detailsPanel(page)).toHaveCount(0)
   })
 
   test("supports all five simulated states and records activity", async ({
     page,
   }) => {
     await openOffice(page)
-    await member(page, "Relay").click()
+    await openDetails(page, "Relay")
     for (const state of [
       "Idle",
       "Working",
@@ -155,12 +158,15 @@ test.describe("2D office (desktop)", () => {
     ]) {
       await setDirectState(page, state)
       await expect(page.locator("[data-status-badge]")).toHaveText(state)
-      // The card agrees with the panel.
-      await expect(card(page)).toContainText(state)
+      // The team list agrees with the panel (the card hides behind the drawer).
+      await expect(member(page, "Relay")).toContainText(state)
     }
+    // The drawer stands in for the Activity panel: close it to read the feed.
+    await closeDetails(page)
     await expect(page.locator("[data-activity-id]").first()).toContainText(
       "Relay is now failed",
     )
+    await openDetails(page)
     await page.getByRole("button", { name: "Retry" }).click()
     await expect(page.locator("[data-status-badge]")).toHaveText("Working")
     await page.getByRole("button", { name: "Request approval" }).click()
@@ -249,7 +255,8 @@ test.describe("2D office (desktop)", () => {
     await officeView(page)
       .getByRole("button", { name: /Ledger/ })
       .click()
-    await expect(page.locator("#employee-details-title")).toHaveText("Ledger")
+    // The floor plan shows the same card, docked in the free area.
+    await expect(card(page)).toHaveAttribute("data-status-card", "ledger")
     await page.getByRole("radio", { name: "Office", exact: true }).click()
     await expect(officeView(page).getByTestId("office-canvas")).toBeVisible()
   })

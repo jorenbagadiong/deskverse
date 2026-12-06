@@ -223,6 +223,14 @@ deployment and real AI integrations.
 Open http://localhost:3000/office. It's a simulator to watch, not a game:
 there is no player character. Click anyone to see what they're doing.
 
+- **Full-screen office (DV-002C Phase 3):** the office fills the window below
+  the site header and the page never scrolls. The Team list, the details
+  (behind the status card's **More**) and the Activity feed are overlay
+  panels inside the office, like a game's interface: expanded from 1280 px,
+  collapsed to a portrait strip and an icon from 768 px, and bottom sheets
+  behind Team · Activity · Rooms tabs on phones. The camera frames and focuses
+  in the free area between the panels. The page intro lives in ⓘ.
+
 - **Live mode (DV-002C Phase 2, the default when PostgreSQL is reachable):**
   the seven employees show what your tickets are really doing, read from the
   local database through a read-only, local-only `GET /api/office/state`,
@@ -258,12 +266,18 @@ there is no player character. Click anyone to see what they're doing.
 - **Seven chibi office workers**, original pixel art drawn in code: distinct
   hairstyles, outfits in their identity colors, accessories and props.
   Animations: idle, walk, sit and type, wave, celebrate, slump, sleep, carry
-  (a folder, for handoffs) and drink coffee (at the pantry).
+  (a bright, outlined folder, for handoffs), drink coffee (at the pantry), and
+  idle habits: a stretch at the desk, a look out of the window, a wave between
+  colleagues and Ledger's nap on his beanbag.
 - **Click someone** for a status card pinned beside them (it follows them
-  while they walk; a bottom sheet on phones); hover for a tooltip.
+  while they walk; a bottom sheet on phones); hover for a tooltip. **More**
+  opens the detail drawer (location, movement, and in Demo the simulated
+  actions); Escape closes the drawer, then the card.
 - **Five states** (idle, working, waiting for approval, completed, failed),
   real in Live mode and simulated in Demo mode. Status is never color-only:
-  pose, face, bubble glyph, monitor light and icon-and-label badges. Demo
+  pose, face, bubble glyph, monitor light and icon-and-label badges ("!" and
+  "Needs you" when you're needed, a padlock and "Blocked" when an earlier
+  step blocks the work). Demo
   data is labelled _Simulated_; Live data carries a _Live_ tag with the time of
   the last update.
 - **Movement and free roam:** Return to workstation / Visit the pantry / Rest
@@ -274,19 +288,18 @@ there is no player character. Click anyone to see what they're doing.
   purpose: coffee, the lounge, a game, a chat in a colleague's office, the
   window or the water cooler, then head back.
 - **Camera:** Entire office, Operations, Pantry, Lounge, Meeting Room,
-  Reception and each private office; drag to pan, pinch or Ctrl/Cmd + scroll to zoom in
-  whole steps (pixels stay sharp), and an exact Reset view. No rotation: flat
-  sprites have one viewing angle.
-- **Full-width viewport and fullscreen**, with the team, details and activity
-  cards below; a **Floor plan** view of the same office as plain HTML.
+  Reception and each private office; drag to pan, scroll or pinch to zoom in
+  whole steps (pixels stay sharp), and an exact Reset view. Optional **Follow
+  handoffs** (off by default) glides after someone carrying work, then comes
+  back. No rotation: flat sprites have one viewing angle.
+- **Fullscreen** (panels included) and a **Floor plan** view of the same
+  office as plain HTML, in the same layout.
 - **Accessible by design:** a keyboard team list, a detail panel with live
   announcements, reduced motion (still poses, instant moves), light and dark
   themes, and phone and tablet layouts.
 - **Performance:** frames are drawn only while something moves; idle with
   reduced motion draws nothing. The office renderer is a ≈14 KB (gzip) lazy
   chunk that other pages never load (the old three.js chunk was ≈254 KB).
-
-**Next (Phase 3, not started):** polish.
 
 Details: [office architecture](docs/office-architecture.md).
 

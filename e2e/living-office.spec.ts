@@ -2,11 +2,13 @@ import type { Page } from "@playwright/test"
 
 import {
   clearInteractionState,
+  closeDetails,
   expect,
   frames,
   member,
   nameplate,
   officeView,
+  openDetails,
   openOffice,
   test,
   trackExternalRequests,
@@ -28,13 +30,15 @@ test.describe("living office: walking (desktop)", () => {
   }) => {
     const external = trackExternalRequests(page)
     await openOffice(page)
-    await member(page, "Quill").click()
+    await openDetails(page, "Quill")
     await expect(location(page)).toHaveText("At workstation · Quill's office")
     const before = await transform(page, "Quill")
 
     await moveButton(page, "Visit the pantry").click()
     await expect(location(page)).toHaveText("Walking to the pantry")
-    // The nameplate (and the card) follow the walker.
+    // The nameplate (and the card) follow the walker. (With the drawer
+    // closed: the card then has room to stand beside them.)
+    await closeDetails(page)
     await expect.poll(() => transform(page, "Quill")).not.toBe(before)
     const cardAt = await card(page).evaluate((el) =>
       getComputedStyle(el).getPropertyValue("--card-x"),
@@ -46,13 +50,16 @@ test.describe("living office: walking (desktop)", () => {
         ),
       )
       .not.toBe(cardAt)
-    await expect(location(page)).toHaveText("Pantry · coffee island", {
-      timeout: 30_000,
-    })
-    await expect(page.locator("[data-status-badge]")).toHaveText("Idle")
+    await expect(card(page).locator("[data-card-location]")).toHaveText(
+      "Pantry · coffee island",
+      { timeout: 30_000 },
+    )
+    // The drawer stands in for the Activity panel; closed, Activity is back.
     await expect(
       page.locator("[data-activity-kind='movement']").first(),
     ).toHaveText("Coffee break")
+    await openDetails(page)
+    await expect(page.locator("[data-status-badge]")).toHaveText("Idle")
 
     await moveButton(page, "Go to the meeting room").click()
     await expect(location(page)).toHaveText("Walking to the meeting room")
@@ -68,7 +75,7 @@ test.describe("living office: walking (desktop)", () => {
 
   test("stop interrupts a walk mid-corridor", async ({ page }) => {
     await openOffice(page)
-    await member(page, "Vera").click()
+    await openDetails(page, "Vera")
     await moveButton(page, "Rest in the lounge").click()
     await expect(location(page)).toHaveText("Walking to the lounge")
     await page.waitForTimeout(1200)
@@ -89,7 +96,7 @@ test.describe("living office: walking (desktop)", () => {
   }) => {
     await openOffice(page)
     // At the desk: no need to return, nothing to stop.
-    await member(page, "Ledger").click()
+    await openDetails(page, "Ledger")
     await expect(moveButton(page, "Return to workstation")).toBeDisabled()
     await expect(moveButton(page, "Return to workstation")).toHaveAttribute(
       "title",
@@ -107,15 +114,15 @@ test.describe("living office: walking (desktop)", () => {
     ])
       await expect(moveButton(page, name)).toBeEnabled()
     // Working: busy, so no breaks.
-    await member(page, "Scout").click()
+    await openDetails(page, "Scout")
     await expect(moveButton(page, "Visit the pantry")).toBeDisabled()
     await expect(page.getByText(/Breaks: Busy with a task/)).toBeVisible()
     // Three gaming stations: the fourth player finds them all taken.
     for (const name of ["Quill", "Vera", "Tempo"]) {
-      await member(page, name).click()
+      await openDetails(page, name)
       await moveButton(page, "Go to a gaming station").click()
     }
-    await member(page, "Ledger").click()
+    await openDetails(page, "Ledger")
     await expect(moveButton(page, "Go to a gaming station")).toBeDisabled()
     await expect(moveButton(page, "Go to a gaming station")).toHaveAttribute(
       "title",
@@ -133,7 +140,7 @@ test.describe("living office: walking (desktop)", () => {
     await expect(
       page.locator("[data-activity-kind='movement']").first(),
     ).toBeVisible({ timeout: 15_000 })
-    await member(page, "Scout").click()
+    await openDetails(page, "Scout")
     await expect(location(page)).toHaveText("At workstation · Scout's office")
     await roam.click()
     await expect(roam).not.toBeChecked()
@@ -150,7 +157,7 @@ test.describe("living office: reduced motion", () => {
     await page.waitForTimeout(2500)
     expect(await frames(page), "no continuous drawing").toBe(before)
 
-    await member(page, "Quill").click()
+    await openDetails(page, "Quill")
     await movement(page)
       .getByRole("button", { name: "Rest in the lounge" })
       .click()
@@ -198,18 +205,30 @@ test.describe("living office: reduced motion", () => {
 })
 
 test.describe("living office: layout and fullscreen", () => {
-  test("full-width simulation with cards below", async ({ page }) => {
+  test("the office fills the window below the header, panels inside it", async ({
+    page,
+  }) => {
     await openOffice(page)
     const view = (await officeView(page).boundingBox())!
-    const width = page.viewportSize()!.width
-    const height = page.viewportSize()!.height
-    expect(view.width).toBeGreaterThan(width * 0.9)
-    expect(view.height).toBeGreaterThan(height * 0.7)
-    expect(view.height).toBeLessThanOrEqual(56 * 16 + 1)
-    const cards = (await page
-      .getByRole("region", { name: "Employees" })
-      .boundingBox())!
-    expect(cards.y).toBeGreaterThanOrEqual(view.y + view.height)
+    const { width, height } = page.viewportSize()!
+    const header = (await page.locator("[data-site-header]").boundingBox())!
+    // Full width, and exactly the window minus the header: no page scroll.
+    expect(view.width).toBe(width)
+    expect(view.y).toBeCloseTo(header.y + header.height, 0)
+    expect(view.y + view.height).toBeCloseTo(height, 0)
+    expect(
+      await page.evaluate(
+        () => document.scrollingElement!.scrollHeight <= innerHeight,
+      ),
+    ).toBe(true)
+    // Team and Activity are panels inside the office, not cards below it.
+    for (const name of ["Team", "Activity"]) {
+      const panel = (await page
+        .getByRole("complementary", { name })
+        .boundingBox())!
+      expect(panel.y).toBeGreaterThanOrEqual(view.y)
+      expect(panel.y + panel.height).toBeLessThanOrEqual(view.y + view.height)
+    }
   })
 
   test("enters and leaves fullscreen, keeping the office and selection", async ({
@@ -239,7 +258,7 @@ test.describe("living office: layout and fullscreen", () => {
     await expect(
       officeView(page).locator("canvas[data-e2e-mark='same']"),
     ).toHaveCount(1)
-    await expect(page.locator("#employee-details-title")).toHaveText("Pixel")
+    await expect(card(page)).toHaveAttribute("data-status-card", "pixel")
   })
 
   test("a rejected fullscreen request shows a notice instead of failing", async ({

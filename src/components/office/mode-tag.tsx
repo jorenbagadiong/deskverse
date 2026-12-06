@@ -20,7 +20,10 @@ export function ModeTag({
   mode,
   updatedAt,
   className,
+  compact = false,
 }: {
+  /** Phones: just "Live"; the update time stays for screen readers. */
+  compact?: boolean
   mode: OfficeMode
   /** The last Live response's time (ISO), or null before the first one. */
   updatedAt: string | null
@@ -37,7 +40,9 @@ export function ModeTag({
     >
       <Radio aria-hidden="true" className="size-3" />
       Live
-      <span className="font-normal text-muted-foreground">
+      <span
+        className={compact ? "sr-only" : "font-normal text-muted-foreground"}
+      >
         {updatedAt ? (
           <>
             · updated{" "}

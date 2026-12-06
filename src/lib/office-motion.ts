@@ -13,7 +13,11 @@ import {
   type OfficeEmployeeId,
 } from "@/config/office"
 
-import { bubbleFor, type BubbleKind } from "./office-art/dynamic"
+import {
+  bubbleFor,
+  type BubbleKind,
+  type WaitingFor,
+} from "./office-art/dynamic"
 import { entryFor, type LiveStore } from "./office-live"
 import type { Activity, Movement } from "./office-movement"
 import {
@@ -134,8 +138,14 @@ export function animFor(
   status: EmployeeStatus,
   activity: Activity,
   sinceStatus: number,
-  options: { carrying?: boolean; reducedMotion?: boolean } = {},
+  options: {
+    carrying?: boolean
+    reducedMotion?: boolean
+    /** An idle habit in progress (Phase 3): a stretch or a wave. */
+    habit?: "stretch" | "wave" | null
+  } = {},
 ): Anim {
+  const idle = status === "idle" || status === "completed"
   switch (activity) {
     case "walking":
       // Live handoffs: the folder is carried on the way out.
@@ -144,11 +154,11 @@ export function animFor(
       if (status === "working") return "type"
       if (status === "waiting") return "wave"
       if (status === "failed") return "slump"
-      if (status === "completed")
+      if (status === "completed" && sinceStatus < CELEBRATE_SECONDS)
         // Reduced motion skips the celebration; the face and bubble still say it.
-        return sinceStatus < CELEBRATE_SECONDS && !options.reducedMotion
-          ? "celebrate"
-          : "sit"
+        return options.reducedMotion ? "sit" : "celebrate"
+      if (idle && options.habit === "stretch") return "stretch"
+      if (idle && options.habit === "wave") return "sitwave"
       return "sit"
     case "resting":
       return "sleep"
@@ -159,6 +169,16 @@ export function animFor(
       if (status === "waiting") return "wave"
       if (status === "failed") return "slump"
       return "drink"
+    case "window":
+      if (status === "waiting") return "wave"
+      if (status === "failed") return "slump"
+      return "look"
+    case "napping":
+      return status === "waiting" ? "wave" : "nap"
+    case "chatting":
+      if (status === "waiting") return "wave"
+      if (status === "failed") return "slump"
+      return options.habit === "wave" ? "wave" : "idle"
     default:
       // Standing about: pantry, window, water cooler, a chat, the inbox.
       if (status === "waiting") return "wave"
@@ -179,6 +199,10 @@ const STILL_FRAME: Record<Anim, number> = {
   sleep: 0,
   carry: 0,
   drink: 0,
+  stretch: 2,
+  look: 0,
+  nap: 0,
+  sitwave: 0,
 }
 
 export function characterLook(input: {
@@ -195,12 +219,18 @@ export function characterLook(input: {
   reducedMotion: boolean
   /** Live: carrying finished work to the next office. */
   carrying?: boolean
-  /** Live: the owner is needed (worried face, "!" bubble). */
-  attention?: boolean
+  /** An idle habit in progress (stretch, wave). */
+  habit?: "stretch" | "wave" | null
+  /**
+   * Live: waiting for the owner (worried face, "!" bubble) or blocked by an
+   * earlier step (padlock bubble).
+   */
+  waitingFor?: WaitingFor
 }): CharacterView {
   const anim = animFor(input.status, input.activity, input.sinceStatus, {
     carrying: input.carrying,
     reducedMotion: input.reducedMotion,
+    habit: input.habit,
   })
   const still = input.reducedMotion
   const frame =
@@ -210,12 +240,16 @@ export function characterLook(input: {
         ? STILL_FRAME[anim]
         : Math.floor((input.time + input.phase) * FPS[anim]) % FRAMES[anim]
   const face: Face =
-    anim === "sleep"
+    anim === "sleep" || anim === "nap"
       ? { eyes: "closed", mouth: "flat" }
-      : input.attention
+      : input.waitingFor === "you"
         ? { eyes: "worried", mouth: "o" }
         : expressionFor(input.status, input.look)
-  const bubble = bubbleFor(input.status, anim === "sleep", input.attention)
+  const bubble = bubbleFor(
+    input.status,
+    anim === "sleep" || anim === "nap",
+    input.waitingFor ?? null,
+  )
   return {
     anim,
     frame,

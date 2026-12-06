@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { AlertCircle, ArrowUpRight, X } from "lucide-react"
+import { AlertCircle, ArrowUpRight, PanelRightOpen, X } from "lucide-react"
 
 import { StatusBadge } from "@/components/employees/status-badge"
 import { Button } from "@/components/ui/button"
@@ -14,21 +14,43 @@ import { PixelPortrait } from "./pixel-portrait"
 /**
  * The status card (DV-002C): pinned beside the selected employee and
  * following them while they walk (the canvas writes --card-x/--card-y each
- * frame); a bottom sheet on narrow screens. One at a time; Escape, the close
- * button or a click on empty floor closes it. It reads the same view-model
- * as the detail panel, so the two never disagree.
+ * frame); a bottom sheet below 768 px. One at a time; Escape, the close
+ * button or a click on empty floor closes it. "More" opens the detail
+ * drawer (Phase 3). It reads the same view-model as the detail panel, so the
+ * two never disagree.
  */
 export function StatusCard({
   model,
   updatedAt = null,
   ref,
   onClose,
+  detailsOpen = false,
+  onMore,
+  moreRef,
+  docked = false,
+  occludes = false,
+  compact = false,
 }: {
+  /**
+   * 768–1279 px: a narrower card without Recent, progress, location or links
+   * (the drawer has them); it keeps the status, Right now, needs-you, the
+   * ticket and More.
+   */
+  compact?: boolean
+  /** Below 768 px the card is a bottom sheet the camera keeps clear of. */
+  occludes?: boolean
   model: StatusCardModel
   /** Live mode: the last update's time, shown on the Live tag. */
   updatedAt?: string | null
   ref: React.Ref<HTMLElement>
   onClose: () => void
+  /** Whether the detail drawer is open (the More button's state). */
+  detailsOpen?: boolean
+  onMore?: () => void
+  /** Focus returns here when the drawer closes. */
+  moreRef?: React.Ref<HTMLButtonElement>
+  /** Floor plan: no character to stand beside, so it sits in the side column. */
+  docked?: boolean
 }) {
   const titleId = `status-card-${model.id}`
   return (
@@ -37,12 +59,18 @@ export function StatusCard({
       role="region"
       aria-labelledby={titleId}
       data-status-card={model.id}
+      data-occluder={occludes ? "bottom" : docked ? "right" : undefined}
+      data-compact={compact ? "" : undefined}
       className={cn(
-        "absolute z-20 flex w-72 flex-col gap-3 rounded-2xl bg-card/95 p-3 text-card-foreground shadow-raised ring-1 ring-border backdrop-blur",
-        // Pinned beside the employee (the canvas updates the position).
-        "top-0 left-0 translate-x-(--card-x) translate-y-(--card-y)",
-        // Bottom sheet on narrow screens.
-        "max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-2 max-sm:w-auto max-sm:translate-x-0 max-sm:translate-y-0",
+        compact ? "w-60 gap-2" : "w-72 gap-3",
+        "z-20 flex flex-col rounded-2xl bg-card/95 p-3 text-card-foreground shadow-raised ring-1 ring-border backdrop-blur",
+        docked
+          ? "pointer-events-auto relative max-h-full overflow-y-auto"
+          : // Pinned beside the employee (the canvas updates the position).
+            "absolute top-0 left-0 translate-x-(--card-x) translate-y-(--card-y)",
+        // Bottom sheet below 768 px, above the bottom tab bar.
+        "max-md:inset-x-2 max-md:top-auto max-md:bottom-18 max-md:max-h-[55%] max-md:w-auto max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto",
+        "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95",
       )}
     >
       <header className="flex items-start gap-2.5">
@@ -59,7 +87,11 @@ export function StatusCard({
           >
             {roleLine(model)}
           </p>
-          <StatusBadge status={model.status} className="mt-1" />
+          <StatusBadge
+            status={model.status}
+            detail={model.statusDetail}
+            className="mt-1"
+          />
         </div>
         <Button
           variant="ghost"
@@ -83,14 +115,16 @@ export function StatusCard({
           <h3 className="text-xs font-medium text-muted-foreground">
             Right now
           </h3>
-          <ModeTag mode={model.mode} updatedAt={updatedAt} />
+          {compact ? null : <ModeTag mode={model.mode} updatedAt={updatedAt} />}
         </div>
         <p data-card-right-now="" className="text-sm">
           {model.rightNow}
         </p>
-        <p data-card-location="" className="text-xs text-muted-foreground">
-          {model.location}
-        </p>
+        {compact ? null : (
+          <p data-card-location="" className="text-xs text-muted-foreground">
+            {model.location}
+          </p>
+        )}
         {model.ticket ? (
           <Link
             href={model.ticket.href}
@@ -99,14 +133,14 @@ export function StatusCard({
           >
             {model.ticket.reference} · {model.ticket.title}
           </Link>
-        ) : model.mode === "demo" ? (
+        ) : model.mode === "demo" && !compact ? (
           <p className="text-xs text-muted-foreground">
             Demo data: no real ticket.
           </p>
         ) : null}
       </div>
 
-      {model.progress ? (
+      {model.progress && !compact ? (
         <div className="space-y-1">
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>{model.progress.label}</span>
@@ -131,7 +165,7 @@ export function StatusCard({
         </div>
       ) : null}
 
-      {model.recent.length > 0 ? (
+      {model.recent.length > 0 && !compact ? (
         <div className="space-y-1">
           <h3 className="text-xs font-medium text-muted-foreground">Recent</h3>
           <ol className="space-y-1 text-xs">
@@ -144,9 +178,22 @@ export function StatusCard({
         </div>
       ) : null}
 
-      {model.links.length > 0 ? (
+      {(model.links.length > 0 && !compact) || onMore ? (
         <div className="flex flex-wrap gap-2">
-          {model.links.map((l) => (
+          {onMore ? (
+            <Button
+              ref={moreRef}
+              size="sm"
+              variant={detailsOpen ? "secondary" : "default"}
+              aria-expanded={detailsOpen}
+              aria-controls="office-details"
+              onClick={onMore}
+            >
+              <PanelRightOpen aria-hidden="true" />
+              More
+            </Button>
+          ) : null}
+          {(compact ? [] : model.links).map((l) => (
             <Button key={l.href} asChild size="sm" variant="outline">
               <Link href={l.href}>
                 {l.label}

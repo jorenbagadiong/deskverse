@@ -4,9 +4,10 @@
  *
  * - Nameplates that overlap are nudged apart vertically (`layoutNameplates`).
  * - Plaques sit on the back wall of their room, where no resting spot's
- *   nameplate reaches (chosen in office-art/scene.ts, checked in tests), and
- *   any plaque a nameplate still overlaps (someone walking past) is hidden
- *   for that frame (`hiddenPlaques`).
+ *   nameplate reaches (chosen in office-art/scene.ts, checked in tests). The
+ *   renderer draws them last (nothing covers them), only from 2× zoom, and
+ *   hides any plaque a nameplate or a status bubble overlaps for that frame
+ *   (`hiddenPlaques`).
  *
  * Pure and unit-tested (tests/office-labels.test.ts). Rectangles are in one
  * coordinate space: CSS pixels at runtime, world pixels (zoom 1) in tests.
@@ -82,7 +83,17 @@ export function layoutNameplates<Id extends string>(
   >
 }
 
-/** Plaques that a nameplate overlaps right now (hidden for this frame). */
+/**
+ * Room signs show from 2× zoom up; at 1× the whole office is in view and
+ * the signs would only crowd it.
+ */
+export const PLAQUE_MIN_ZOOM = 2
+export const plaquesVisibleAt = (zoom: number) => zoom >= PLAQUE_MIN_ZOOM
+
+/**
+ * Plaques that something overlaps right now (a nameplate, or a status
+ * bubble a sign must never hide): hidden for this frame.
+ */
 export function hiddenPlaques(
   plaques: { id: string; rect: Rect }[],
   nameplates: Rect[],

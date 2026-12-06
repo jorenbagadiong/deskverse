@@ -4,7 +4,10 @@ import { useEffect, useLayoutEffect, useRef } from "react"
 import { animate, createScope, type Scope } from "animejs"
 
 import { EmployeeAvatar } from "@/components/employees/employee-card"
-import { StatusBadge } from "@/components/employees/status-badge"
+import {
+  StatusBadge,
+  type StatusDetail,
+} from "@/components/employees/status-badge"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { EmployeeStatus } from "@/config/employee-status"
 import { officeEmployees, type OfficeEmployeeId } from "@/config/office"
@@ -25,8 +28,14 @@ export function EmployeeList({
   movement,
   selectedId,
   onSelect,
+  details = {},
+  hideHeading = false,
 }: {
+  /** In the phone Team sheet the sheet's title says "Team" already. */
+  hideHeading?: boolean
   statuses: Record<OfficeEmployeeId, EmployeeStatus>
+  /** Live: "Needs you" or "Blocked" for waiting colleagues. */
+  details?: Partial<Record<OfficeEmployeeId, StatusDetail>>
   movement?: Record<OfficeEmployeeId, Movement>
   selectedId: OfficeEmployeeId | null
   onSelect: (id: OfficeEmployeeId) => void
@@ -61,7 +70,11 @@ export function EmployeeList({
     <div ref={root} className="flex flex-col gap-1.5">
       <h2
         id="team-heading"
-        className="px-1 text-eyebrow text-muted-foreground uppercase"
+        className={
+          hideHeading
+            ? "sr-only"
+            : "px-1 pr-9 text-eyebrow text-muted-foreground uppercase"
+        }
       >
         Team
       </h2>
@@ -104,6 +117,7 @@ export function EmployeeList({
               </span>
               <StatusBadge
                 status={statuses[employee.id]}
+                detail={details[employee.id]}
                 className="shrink-0"
               />
             </ToggleGroupItem>

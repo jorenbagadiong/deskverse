@@ -55,14 +55,16 @@ describe("seeded random source", () => {
 
 describe("choosing a reason to get up", () => {
   it("follows the weights over the range of rolls", () => {
+    // A multiple of the total weight, so every share is a whole number.
+    const total = ROAM_REASONS.reduce((sum, r) => sum + r.weight, 0)
+    const rolls = total * 100
     const counts = new Map<string, number>()
-    for (let i = 0; i < 1200; i++) {
-      const choice = chooseRoamReason(i / 1200, ALL)!
+    for (let i = 0; i < rolls; i++) {
+      const choice = chooseRoamReason(i / rolls, ALL)!
       counts.set(choice.reason, (counts.get(choice.reason) ?? 0) + 1)
     }
-    const total = ROAM_REASONS.reduce((sum, r) => sum + r.weight, 0)
     for (const r of ROAM_REASONS)
-      expect(counts.get(r.reason)).toBe((1200 * r.weight) / total)
+      expect(counts.get(r.reason)).toBe(100 * r.weight)
   })
 
   it("skips reasons with no free spot and the one just done", () => {
@@ -74,9 +76,9 @@ describe("choosing a reason to get up", () => {
     expect(chooseRoamReason(0.5, new Set())).toBeNull()
   })
 
-  it("covers coffee, the lounge, games, chats, the window and the water cooler", () => {
+  it("covers coffee, the lounge, games, chats, the window, the water cooler and Ledger's nap", () => {
     expect(ROAM_REASONS.map((r) => r.reason).sort()).toEqual(
-      ["chat", "coffee", "gaming", "lounge", "water", "window"].sort(),
+      ["chat", "coffee", "gaming", "lounge", "nap", "water", "window"].sort(),
     )
   })
 })

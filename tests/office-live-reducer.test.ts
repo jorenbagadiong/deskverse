@@ -398,6 +398,44 @@ describe("Live mode in the reducer", () => {
     expect(BREAK_TICKS).toBeGreaterThan(0)
   })
 
+  it("worker offline: a break the owner starts still happens (manual moves win)", () => {
+    const offline = live({}, { worker: { online: false } })
+    let state = run(liveState(), { type: "liveUpdate", state: offline })
+    expect(state.statuses.pixel).toBe("idle")
+    state = officeReducer(state, {
+      type: "goTo",
+      id: "pixel",
+      destination: "pantry",
+    })
+    expect(state.movement.pixel).toMatchObject({
+      kind: "walking",
+      destination: "pantry",
+    })
+    // Several polls arrive while Pixel walks: none of them sends Pixel back.
+    for (let i = 0; i < 4; i++) {
+      state = officeReducer(state, { type: "liveUpdate", state: offline })
+      expect(state.movement.pixel).toMatchObject({ destination: "pantry" })
+    }
+    state = arriveAll(state)
+    expect(at(state, "pixel")).toMatch(/^pantry:/)
+    // …and Pixel stays there through more polls.
+    for (let i = 0; i < 3; i++)
+      state = officeReducer(state, { type: "liveUpdate", state: offline })
+    expect(at(state, "pixel")).toMatch(/^pantry:/)
+    // A real status change still wins: working sends Pixel back to the desk.
+    state = officeReducer(state, {
+      type: "liveUpdate",
+      state: live(
+        { pixel: { status: "working" } },
+        { worker: { online: true } },
+      ),
+    })
+    expect(state.movement.pixel).toMatchObject({
+      kind: "walking",
+      destination: "desk",
+    })
+  })
+
   it("Demo ⇄ Live: Demo restores the simulated statuses and leaves the inbox", () => {
     let state = run(liveState(), { type: "liveUpdate", state: live() })
     state = arriveAll(

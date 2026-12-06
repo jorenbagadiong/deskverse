@@ -3,7 +3,9 @@ import {
   CircleCheck,
   Hourglass,
   LoaderCircle,
+  Lock,
   Moon,
+  OctagonAlert,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 
@@ -37,17 +39,36 @@ export const statusDotClasses: Record<EmployeeStatus, string> = {
 }
 
 /**
+ * What a waiting employee waits for (the office's Live mode): the owner
+ * ("Needs you", an alert) or an earlier step ("Blocked", a padlock). Same
+ * shapes as the bubbles over their heads, never color alone.
+ */
+export type StatusDetail = "needs-you" | "blocked"
+
+const DETAIL: Record<StatusDetail, { label: string; Icon: LucideIcon }> = {
+  "needs-you": { label: "Needs you", Icon: OctagonAlert },
+  blocked: { label: "Blocked", Icon: Lock },
+}
+
+/**
  * Status pill: icon + text label + color, so state never relies on color alone.
  */
 export function StatusBadge({
   status,
+  detail,
   className,
   ...props
-}: { status: EmployeeStatus } & React.ComponentProps<"span">) {
-  const Icon = statusIcons[status]
+}: {
+  status: EmployeeStatus
+  /** Live waiting detail: "Needs you" (alert) or "Blocked" (padlock). */
+  detail?: StatusDetail | null
+} & React.ComponentProps<"span">) {
+  const shown = detail && status === "waiting" ? DETAIL[detail] : null
+  const Icon = shown?.Icon ?? statusIcons[status]
   return (
     <span
       data-status={status}
+      data-status-detail={shown ? detail : undefined}
       className={cn(
         "inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset",
         statusClasses[status],
@@ -56,7 +77,7 @@ export function StatusBadge({
       {...props}
     >
       <Icon aria-hidden="true" className="size-3.5" />
-      {statusMeta[status].label}
+      {shown?.label ?? statusMeta[status].label}
     </span>
   )
 }

@@ -14,6 +14,7 @@
 import type { EmployeeStatus } from "@/config/employee-status"
 import {
   officeEmployees,
+  privateRoomBounds,
   type OfficeEmployeeId,
   type ViewMode,
 } from "@/config/office"
@@ -21,18 +22,23 @@ import {
   clampCamera,
   easeCamera,
   focusCamera,
+  followCamera,
   frameView,
+  NO_INSETS,
   pan,
   pixelRatio,
   sameCamera,
+  sameInsets,
   screenToWorld,
   worldToScreen,
   zoomStep,
   type Camera,
+  type Insets,
 } from "@/lib/office-art/camera"
 import {
   badgeGrid,
   bubbleGrid,
+  droppedFolderGrid,
   monitorItem,
   monitorState,
   ringGrid,
@@ -57,12 +63,14 @@ import {
   estimateNameplate,
   hiddenPlaques,
   layoutNameplates,
+  plaquesVisibleAt,
   nameplateRect,
   type Rect as LabelRect,
 } from "@/lib/office-labels"
 import type { LiveStore } from "@/lib/office-live"
 import { characterLook, stepMovement, type Progress } from "@/lib/office-motion"
 import { activityOf, type Movement } from "@/lib/office-movement"
+import type { FolderDrop, Habit } from "@/lib/office-simulation"
 import {
   ANCHOR,
   characterFrame,
@@ -84,8 +92,14 @@ export type RendererState = {
   reducedMotion: boolean
   /** Pending approvals shown on the reception inbox badge. */
   inboxCount: number
-  /** Live mode: who needs the owner (worried face, "!" bubble). */
-  attention: Partial<Record<OfficeEmployeeId, boolean>>
+  /** Live mode: who waits for the owner ("!") or an earlier step (padlock). */
+  waitingFor: Partial<Record<OfficeEmployeeId, "you" | "blocked">>
+  /** Idle habits in progress (a stretch, a wave). */
+  habits: Partial<Record<OfficeEmployeeId, Habit>>
+  /** Folders landing on desks (handoffs while the sender was busy). */
+  drops: FolderDrop[]
+  /** Follow handoffs: the colleague the camera glides after, or null. */
+  follow: OfficeEmployeeId | null
 }
 
 export type PersonOnScreen = {
@@ -103,6 +117,8 @@ export type FrameInfo = {
   people: Record<OfficeEmployeeId, PersonOnScreen>
   /** Where each visible nameplate goes (CSS px, top-left), nudged apart. */
   labels: Partial<Record<OfficeEmployeeId, LabelRect>>
+  /** Space the overlay panels take on each side (CSS px). */
+  insets: Insets
 }
 
 export type RendererCallbacks = {
@@ -120,9 +136,15 @@ export type RendererStats = {
   zoom: number
   /** Plaques drawn in the last frame, in CSS px (for tests). */
   plaques: { id: string; rect: LabelRect }[]
+  /** Camera centre in world px (for tests: follow moves it, nothing else). */
+  camera: { cx: number; cy: number }
+  /** Folder drops drawn in the last frame (for tests). */
+  drops: number
 }
 
 const STATS_WINDOW = 240
+/** How long a dropped folder stays on a desk (seconds). */
+const DROP_SECONDS = 1.6
 
 function toCanvas(grid: Grid, palette: Palette) {
   const canvas = document.createElement("canvas")
@@ -155,6 +177,8 @@ export class OfficeRenderer {
     frameMs: [],
     zoom: 1,
     plaques: [],
+    camera: { cx: 0, cy: 0 },
+    drops: 0,
   }
 
   private readonly ctx: CanvasRenderingContext2D
@@ -181,6 +205,15 @@ export class OfficeRenderer {
     zoom: 1,
   }
   private goal: Camera | null = null
+  /** Space taken by overlay panels; the camera works in the free area. */
+  private insets: Insets = NO_INSETS
+  /** The owner zoomed or panned by hand: panel changes don't reframe. */
+  private manual = false
+  /** The camera before Follow handoffs took over (restored afterwards). */
+  private beforeFollow: Camera | null = null
+  private following: OfficeEmployeeId | null = null
+  /** When each folder drop was first drawn (performance.now()). */
+  private readonly dropStart = new Map<number, number>()
   private raf = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private lastTime = 0
@@ -268,6 +301,7 @@ export class OfficeRenderer {
       { ...this.camera, zoom: goal.zoom },
       this.width,
       this.height,
+      this.insets,
     )
     this.goal = goal
     this.invalidate()
@@ -279,7 +313,33 @@ export class OfficeRenderer {
     const viewChanged = !previous || previous.view !== state.view
     const selectionChanged =
       !previous || previous.selectedId !== state.selectedId
-    if (viewChanged || selectionChanged) this.goal = this.targetCamera()
+    if (viewChanged || selectionChanged) {
+      this.manual = false
+      this.goal = this.targetCamera()
+    }
+    // Follow handoffs: remember the camera, glide after the walker, and
+    // go back when the handoff is over. Off (null): the camera never moves
+    // on its own.
+    if (state.follow !== this.following) {
+      if (state.follow && !this.following)
+        this.beforeFollow = this.goal ?? this.camera
+      if (!state.follow && this.beforeFollow) {
+        this.goal = this.beforeFollow
+        this.beforeFollow = null
+      }
+      this.following = state.follow
+    }
+    this.invalidate()
+  }
+
+  /** The overlay panels moved: frame within the new free area. */
+  setInsets(insets: Insets) {
+    if (sameInsets(insets, this.insets)) return
+    this.insets = insets
+    // Keep a hand-placed camera where it is (clamped); otherwise reframe.
+    if (this.manual)
+      this.camera = clampCamera(this.camera, this.width, this.height, insets)
+    else this.goal = this.targetCamera()
     this.invalidate()
   }
 
@@ -291,9 +351,9 @@ export class OfficeRenderer {
     const e = id ? this.live.get(id) : undefined
     if (e) {
       const [wx, wy] = project(e.x, 0, e.z)
-      return focusCamera(view, this.width, this.height, [wx, wy])
+      return focusCamera(view, this.width, this.height, [wx, wy], this.insets)
     }
-    return frameView(view, this.width, this.height)
+    return frameView(view, this.width, this.height, this.insets)
   }
 
   /** One whole zoom step, keeping the point under the pointer still. */
@@ -304,20 +364,24 @@ export class OfficeRenderer {
       this.width,
       this.height,
       anchor,
+      this.insets,
     )
     this.goal = null
+    this.manual = true
     this.invalidate()
   }
 
   /** Back to the current view's framing (or the selected employee), exactly. */
   reset() {
+    this.manual = false
     this.goal = this.targetCamera()
     this.invalidate()
   }
 
   panBy(dx: number, dy: number) {
-    this.camera = pan(this.camera, dx, dy, this.width, this.height)
+    this.camera = pan(this.camera, dx, dy, this.width, this.height, this.insets)
     this.goal = null
+    this.manual = true
     this.invalidate()
   }
 
@@ -381,23 +445,44 @@ export class OfficeRenderer {
       ? this.live.get(state.selectedId)
       : undefined
     if (followed?.moving) this.goal = this.targetCamera()
+    else if (state.follow) {
+      const walker = this.live.get(state.follow)
+      if (walker) {
+        const [wx, wy] = project(walker.x, 0, walker.z)
+        const goal = followCamera(
+          this.goal ?? this.camera,
+          [wx, wy],
+          this.width,
+          this.height,
+          this.insets,
+        )
+        if (!sameCamera(goal, this.goal ?? this.camera)) this.goal = goal
+      }
+    }
     let cameraMoving = false
     if (this.goal) {
-      const next = easeCamera(this.camera, this.goal, dt, state.reducedMotion)
-      cameraMoving = !sameCamera(next, this.goal)
-      this.camera = clampCamera(next, this.width, this.height)
+      // Ease toward the clamped goal, so the camera can always reach it (an
+      // unreachable goal would keep the frame loop running forever).
+      const goal = clampCamera(this.goal, this.width, this.height, this.insets)
+      this.camera = clampCamera(
+        easeCamera(this.camera, goal, dt, state.reducedMotion),
+        this.width,
+        this.height,
+        this.insets,
+      )
+      cameraMoving = !sameCamera(this.camera, goal)
       if (!cameraMoving) this.goal = null
     }
 
     // 3. Draw.
     const started = performance.now()
-    const looping = this.draw(state, now)
+    const { looping, dropping } = this.draw(state, now)
     this.stats.frames++
     this.stats.drawMs.push(performance.now() - started)
     if (this.stats.drawMs.length > STATS_WINDOW) this.stats.drawMs.shift()
 
     // 4. Schedule: continuous while things move, timed for sprite loops.
-    if (busy || cameraMoving) {
+    if (busy || cameraMoving || dropping) {
       this.raf = requestAnimationFrame((t) => this.frame(t))
     } else if (looping && !state.reducedMotion) {
       this.lastTime = 0
@@ -439,8 +524,11 @@ export class OfficeRenderer {
     return item
   }
 
-  /** Draws one frame; returns whether any sprite animation is looping. */
-  private draw(state: RendererState, now: number): boolean {
+  /** Draws one frame; reports looping sprites and folders still landing. */
+  private draw(
+    state: RendererState,
+    now: number,
+  ): { looping: boolean; dropping: boolean } {
     const { ctx } = this
     const scale = this.camera.zoom * this.ratio
     const tx = Math.round(
@@ -485,7 +573,8 @@ export class OfficeRenderer {
         // Handoff walks (Live) carry the folder on the way out.
         carrying:
           movement.kind === "walking" && movement.destination === "handoff",
-        attention: state.attention[e.id] ?? false,
+        waitingFor: state.waitingFor[e.id] ?? null,
+        habit: state.habits[e.id]?.kind ?? null,
       })
       looping ||= view.looping || view.bubble === "working"
       const [ax, ay] = project(p.x, 0, p.z)
@@ -602,17 +691,62 @@ export class OfficeRenderer {
       )
       return { id: p.id, rect: { x, y, w: p.rect.w * z, h: p.rect.h * z } }
     })
-    const hidden = hiddenPlaques(plaqueRects, Object.values(labels))
+    // Room signs are drawn last, over furniture, sprites and bubbles, so
+    // nothing covers them; only from 2× (at 1× they'd crowd the office), and
+    // not where a nameplate or a status bubble would end up underneath.
+    const bubbleRects = bubbles.map((b) => {
+      const [x, y] = worldToScreen(
+        this.camera,
+        this.width,
+        this.height,
+        b.x,
+        b.y,
+      )
+      return { x, y, w: b.canvas.width * z, h: b.canvas.height * z }
+    })
+    const hidden = plaquesVisibleAt(z)
+      ? hiddenPlaques(plaqueRects, [...Object.values(labels), ...bubbleRects])
+      : new Set(plaqueRects.map((p) => p.id))
     this.stats.plaques = plaqueRects.filter((p) => !hidden.has(p.id))
     this.stats.zoom = z
-    for (const plaque of this.plaques)
-      if (!hidden.has(plaque.id))
-        dyn.push({
-          depth: plaque.depth,
-          id: plaque.id,
-          draw: () =>
-            ctx.drawImage(plaque.canvas, plaque.rect.x, plaque.rect.y),
-        })
+    const signs = this.plaques.filter((plaque) => !hidden.has(plaque.id))
+
+    // Folders landing on desks (the sender was busy): a short drop and pop.
+    let dropping = false
+    let drawnDrops = 0
+    const live = new Set(state.drops.map((d) => d.seq))
+    for (const seq of this.dropStart.keys())
+      if (!live.has(seq)) this.dropStart.delete(seq)
+    for (const drop of state.drops) {
+      if (!this.dropStart.has(drop.seq)) this.dropStart.set(drop.seq, now)
+      const age = (now - this.dropStart.get(drop.seq)!) / 1000
+      if (age > DROP_SECONDS) continue
+      dropping = true
+      drawnDrops++
+      const [dx, dz, dy] =
+        drop.to === "inbox"
+          ? [24.6, 11.5, 1.0]
+          : (() => {
+              const { x0, z0 } = privateRoomBounds(drop.to)
+              return [x0 + 3.0, z0 + 2.6, 0.85] as const
+            })()
+      const [fx, fy] = project(dx, dy, dz)
+      const fall = Math.min(1, age / 0.35)
+      const bounce = age > 0.35 ? Math.sin(((age - 0.35) / 0.5) * Math.PI) : 0
+      const lift = (1 - fall) * 26 + Math.max(0, bounce) * 4
+      const folder = this.small("drop-folder", droppedFolderGrid)
+      dyn.push({
+        depth: depthOf(dx, dz, 2),
+        id: `drop:${drop.seq}`,
+        draw: () =>
+          ctx.drawImage(
+            folder,
+            Math.round(fx - folder.width / 2),
+            Math.round(fy - folder.height - lift),
+          ),
+      })
+    }
+    this.stats.drops = drawnDrops
 
     // Reception inbox badge.
     const badge = this.small(`badge:${state.inboxCount}`, () =>
@@ -632,6 +766,8 @@ export class OfficeRenderer {
 
     for (const d of sortByDepth(dyn)) d.draw()
     for (const b of bubbles) ctx.drawImage(b.canvas, b.x, b.y)
+    for (const sign of signs)
+      ctx.drawImage(sign.canvas, sign.rect.x, sign.rect.y)
 
     this.callbacks.onFrame({
       width: this.width,
@@ -639,8 +775,10 @@ export class OfficeRenderer {
       zoom: this.camera.zoom,
       people,
       labels,
+      insets: this.insets,
     })
-    return looping
+    this.stats.camera = { cx: this.camera.cx, cy: this.camera.cy }
+    return { looping, dropping }
   }
 
   /**

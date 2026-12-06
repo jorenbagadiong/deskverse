@@ -10,6 +10,9 @@ floor in DV-002B) with this one and kept every office function except camera
 rotation (see §12). Phase 1 built **Demo mode** (simulated statuses, labelled
 as such). Phase 2 added the read-only **Live mode** (§11): the default when
 the local database is reachable, showing what the team is really doing.
+Phase 3 made it a **full-screen office** (§14): it fills the window below the
+site header with no page scroll, and the Team list, detail panel and Activity
+feed became overlay panels inside it, like a game's interface.
 
 Stack: Next.js App Router, React 19 and the **Canvas 2D API**. There is no
 game engine, WebGL, image file, sprite sheet or downloaded asset: every pixel
@@ -64,7 +67,9 @@ broadcast console), Ledger (chart wall, filing cabinet, beanbag).
   point nearest its wall's middle where no nameplate of anyone at a desk,
   seat or spot can reach it (Tempo's lies on the floor just inside its back
   wall, the only clear place); a plaque a walker's nameplate passes over is
-  hidden for that frame. Overlapping nameplates are nudged apart vertically,
+  hidden for that frame (so is one over a status bubble). Signs are drawn
+  last, above furniture and sprites, and only from 2× zoom: at 1× the whole
+  office is in view and they'd crowd it. Overlapping nameplates are nudged apart vertically,
   and the selected or hovered one is drawn on top (`src/lib/office-labels.ts`).
 
 Rooms, bounds and doors live in `src/config/office.ts` (`ROOMS`,
@@ -75,11 +80,15 @@ read, so paths and drawings can never drift apart.
 ## 2. Code structure
 
 ```
-src/app/office/page.tsx                 Server Component: heading + <OfficeExperience>
+src/app/office/page.tsx                 Server Component: hidden h1 + <OfficeExperience>
 src/components/office/
-  office-experience.tsx                 Client root: reducer, live store, layout, fullscreen,
-                                        Office / Floor plan views, Live / Demo toggle, card,
-                                        free-roam and handoff timers, banners, announcements
+  office-experience.tsx                 Client root: reducer, live store, full-screen layout
+                                        (top bar, panels, bottom bar or tabs, sheets),
+                                        fullscreen, Office / Floor plan, Live / Demo, card and
+                                        drawer, free-roam / handoff / habit timers, live region
+  office-panels.tsx                     Side panels, Team strip, Activity toggle, bottom tabs
+                                        and sheets, and the panel-inset measurement hook
+  about-office.tsx                      ⓘ "About this office" popover (the page intro)
   use-office-live.ts                    Live mode's poll (visible-only, no-store, fallback)
   mode-tag.tsx                          "Simulated" or "Live · updated hh:mm:ss"
   canvas/office-canvas.tsx              Lazy chunk: canvas host, pointer input, nameplates,
@@ -107,6 +116,8 @@ src/lib/
                                         scene.ts (floor, furniture, walls, plaques),
                                         dynamic.ts (monitors, bubbles, ring, badge)
   office-labels.ts                      Nameplate layout and plaque hiding – tested
+  office-panels.ts                      Panel layout by width, session choices, follow target – tested
+src/components/ui/popover.tsx           Popover (Radix, from the existing radix-ui package)
 ```
 
 Data flows one way: `OfficeExperience` owns all state; the canvas and panels
@@ -155,8 +166,21 @@ Every 4 seconds, one employee is considered:
    office, or (half the time) on to another reason.
 2. Otherwise the next idle or finished employee at their desk gets up with a
    **weighted reason**: coffee (3), the lounge (2), a game (2), a chat in a
-   colleague's office (2), the water cooler (2) or the window (1). Reasons
-   with no free spot are skipped.
+   colleague's office (2), the water cooler (2), the window (1) or, for
+   Ledger only, a nap on his beanbag (2). Reasons with no free spot are
+   skipped.
+
+**Idle habits** (Phase 3), from the same seeded source: each tick one roll
+may make an idle colleague at their desk **stretch**; a colleague dropping by
+another's office **waves**, and the host waves back from the desk if idle;
+at the window they **look out** (a hand shading the eyes); Ledger **naps** on
+the beanbag (`nap:ledger`, a seat like a chair). A habit lasts about 3 s and
+ends at once if they get up or their status changes.
+
+**Worker offline (Live):** Scout, Quill, Pixel and Vera stop roaming on their
+own, but a break the owner sends them on with the movement buttons runs its
+normal course; live updates don't send them back. Real status changes
+(working, failed, blocked, needs you) still take priority.
 
 Working employees never roam, so **at the desk means busy**; waiting employees
 stay put with their hand up. In Live mode only **idle** colleagues roam (not
@@ -244,14 +268,28 @@ React owns state and panels; the canvas only draws.
 `office-art/camera.ts` (pure, tested): a center point and a whole-number zoom
 (1× to 6×).
 
-- **Entire office** fits the floor at the largest whole zoom that fits (at
-  least 1×; on narrow screens you pan). Room views frame one room.
-- **Drag** to pan, **pinch or Ctrl/Cmd + wheel** to zoom one whole step at a
-  time (a plain wheel scrolls the page, so the office never traps scrolling),
-  keeping the point under the pointer still. Zoom in, Zoom out and Reset view
-  buttons do the same; Reset is exact.
+- **Free area (Phase 3):** the overlay panels report the space they take on
+  each side (`Insets`, measured from every visible `[data-occluder]`), and
+  framing, centring, clamping and zoom all work in the free area between
+  them (`freeArea`, `centreOn`). A selected employee lands at the free area's
+  centre, so they're never under a panel; a world smaller than the free area
+  is centred in it, not in the canvas. When panels open or close the camera
+  reframes, unless the owner has zoomed or panned by hand.
+- **Entire office** fits the floor at the largest whole zoom that fits the
+  **whole canvas** (at least 1×; on narrow screens you pan): the office runs
+  behind the panels at its edges, so 1920×1080 shows it at 2× with both panels
+  open. Room views fit one room in the free area, and selection focus centres
+  in the free area, so a selected employee is never under a panel.
+- **Drag** to pan; **the wheel** (plain, or Ctrl/Cmd + wheel, which is also
+  how trackpad pinches arrive) and **pinch** zoom one whole step at a time,
+  keeping the point under the pointer still. The `/office` page never scrolls
+  (Phase 3), so a plain wheel has nothing to trap; panels keep their own
+  wheel. Zoom in, Zoom out and Reset view buttons do the same; Reset is exact.
 - **Selection** centers the employee one zoom step closer and **follows them
   while they walk**.
+- **Follow handoffs** (a switch in the Team panel, **off by default**): the
+  camera keeps its zoom and glides after a colleague on a handoff walk, then
+  returns to where it was. When it's off the camera never moves on its own.
 - **No rotation:** flat sprites have one viewing angle (the rotate buttons
   and their tests were removed).
 - The camera eases toward its goal; under reduced motion it snaps.
@@ -267,7 +305,17 @@ React owns state and panels; the canvas only draws.
   (tickets, approval inbox, schedule, Relay). Approving stays on the
   approvals page, so every safety check stays in one place.
 - One card at a time. Escape, the close button or a click on empty floor
-  closes it. On narrow screens it's a bottom sheet.
+  closes it. Below 768 px it's a bottom sheet above the bottom tabs. When
+  there's no room beside the character (a narrow free area), it moves above or
+  below them rather than covering them. In the floor plan it sits in the right
+  column.
+- **More** on the card opens the **detail drawer** (Phase 3) on the right, in
+  place of the Activity panel. While it's open the floating card is hidden
+  (the selection ring stays); closing it brings the card and Activity back and
+  returns focus to More. Escape closes the drawer first, then the card.
+- From 768 to 1279 px the card is **compact**: narrower, keeping the status,
+  "Right now", any "needs you" box, the ticket and More (Recent, progress,
+  location and links are in the drawer).
 - The card, tooltip and **detail panel** read one view-model
   (`office-status-card.ts`), so they never disagree. In Demo mode the card
   shows the simulated task copy from `config/office.ts`.
@@ -281,7 +329,8 @@ React owns state and panels; the canvas only draws.
   Lounge, Meeting Room, Reception and each private office (portrait buttons).
   Shared rooms show text from `lg` up; the strip scrolls sideways on phones.
 - **Floor plan** (next to **Office**): the same office as HTML, one button per
-  employee in their own office and who else is in each room. The old WebGL
+  employee in their own office and who else is in each room. It fills the
+  same area as the canvas, padded to the free area, with the same panels. The old WebGL
   check is gone: the canvas office works without WebGL or a GPU, and if the
   canvas ever fails, the floor plan is shown instead.
 - **Fullscreen** is kept (Escape or the browser restore the layout; a refused
@@ -295,7 +344,18 @@ React owns state and panels; the canvas only draws.
   the door plaques.
 - Status is never color-only: pose, face, bubble glyph and icon-and-label
   badges.
-- One polite live region announces selection, status and location changes.
+- One polite live region announces selection, status and location changes
+  (Phase 3: it lives on the office itself, so it's always mounted).
+- **Landmarks** (Phase 3): Office view (the whole office), Team, Activity and
+  Details (complementary regions inside it). DOM order is the tab order: top
+  bar → Team → the office (and the card) → bottom bar or tabs → Activity or
+  the drawer. Panel toggles keep focus (collapse focuses the expand button,
+  and back); closing the drawer focuses More.
+- At 200 % browser zoom a 1280 px window is a 640 px layout: the side panels
+  give way to bottom tabs instead of covering the office.
+- **Blocked versus needs-you by shape** (Phase 3): "!" when the owner is
+  needed, a padlock when an earlier step blocks the work, over the head and in
+  the DOM badges ("Needs you" with an alert icon, "Blocked" with a padlock).
 - Reduced motion: no loops, poses hold their most readable frame, moves are
   instant and the camera snaps.
 
@@ -331,6 +391,25 @@ build, Playwright's headless Chromium (no GPU), 1280×900.
 | Statements per poll                       | ≈10, one READ ONLY transaction                                                         |
 | Frame rate during a handoff walk          | **59.9 fps** median (16.7 ms), p95 33 ms                                               |
 | Idle with reduced motion, across polls    | **0 frames** (an unchanged poll doesn't touch the canvas)                              |
+
+### Phase 3 (full-screen office)
+
+Measured on 2026-12-05 in WSL2, production builds of `main` (Phase 2) and
+this branch side by side, Playwright's headless Chromium (no GPU),
+1440×900 unless noted.
+
+| Metric                               | Phase 2                 | Phase 3                          |
+| ------------------------------------ | ----------------------- | -------------------------------- |
+| Idle with reduced motion             | 0 frames in 5 s         | **0 frames** in 5 s              |
+| Idle with motion (typing loops only) | 38 frames in 5 s        | 39 frames in 5 s                 |
+| Walking (1280×900, a 1.5 s walk)     | 59.9 fps (E2E)          | **59.9 fps**, draw median 0.8 ms |
+| JS heap after load (after GC)        | 10.1 MB                 | 10.7 MB                          |
+| Office canvas chunk                  | 38.2 KB raw, 14.4 KB gz | 39.4 KB raw, 14.6 KB gz          |
+
+Two findings fixed on the way: large panels with a backdrop blur halved the
+walking frame rate (now no blur on them), and a camera goal outside the
+clamp range kept the frame loop running at 60 fps while idle (goals are now
+clamped before easing; tested).
 
 ## 11. Modes
 
@@ -428,10 +507,10 @@ Response:
 
 - **Worker offline** uses the app's own rule, `campaignWorkerAvailable()`
   (a campaign-capable worker seen within 15 s), so the office and the campaign
-  launch button never disagree. Then Scout, Quill, Pixel and Vera are idle at
-  their desks ("Worker offline: …") and a banner says so, with the
-  `yarn worker:start` hint. Below 640 px the banner is a one-line "Worker
-  offline" pill that expands on tap, so it doesn't cover the office.
+  launch button never disagree. Then Scout, Quill, Pixel and Vera are idle
+  ("Worker offline: …") and don't roam on their own, though a break the owner
+  sends them on still happens; a "Worker offline" pill under the top bar
+  expands to the `yarn worker:start` hint.
 - **Inbox capacity:** two spots (`INBOX_SPOTS`). In pipeline order the first
   two who need the owner get them; anyone else waits at their own office door.
 
@@ -491,6 +570,20 @@ tests (`three-console`, 3D camera and character tests), and the `three`,
 
 ## 13. Testing
 
+- **Phase 3:** camera insets (selection never under a panel; Entire office 1×
+  with panels open, 2× collapsed at 1920), panel defaults by width and stored
+  choices, Follow handoffs off means no follow target, padlock versus "!",
+  folder drops when the sender is busy (and none under reduced motion),
+  deterministic habits for a seed, and golden fingerprints for the new frames
+  (`tests/office-panels.test.ts`, `tests/office-polish.test.ts`). E2E
+  (`e2e/office-fullscreen.spec.ts`, plus updated office, living-office,
+  mobile, fallback and Live specs): no vertical scroll at 1920×1080, 1440×900,
+  1280×800, 1024×768, 768×1024, 390×844 and 375×667; panels by click and
+  keyboard, remembered for the session; the More drawer and Escape order; a
+  selection staying in the free area; the wheel zooming; bottom tabs and
+  sheets on phones; ⓘ; fullscreen; the floor plan; 200 % zoom; other pages
+  still scrolling; Follow handoffs on a real handoff (database suite).
+
 - **Unit:** sprite compositor (deterministic pixels, palette swaps,
   mirroring, seven silhouettes), projection and depth sorting, camera framing
   and whole-number zoom, office art, navigation (clearance, doors,
@@ -524,3 +617,56 @@ tests (`three-console`, 3D camera and character tests), and the `three`,
   every movement button and its disabled reasons, free roam, every room view,
   zoom and reset, fullscreen, the floor plan, reduced motion (no frames while
   idle), themes, no console errors, and no request leaving 127.0.0.1.
+
+## 14. Full-screen layout (Phase 3)
+
+```
+┌───────────────────────── site header (unchanged) ─────────────────────────┐
+├───────────────────────────────────────────────────────────────────────────┤
+│ [● Live · 19:39] [Live|Demo] [Office|Floor plan]       [ⓘ] [⛶ fullscreen] │
+│ ┌──────────┐                                                ┌───────────┐ │
+│ │ TEAM   ⟨ │                                                │ ACTIVITY ⟩│ │
+│ │ …        │            (canvas fills the whole area)       │ …         │ │
+│ │ Free roam│                                                └───────────┘ │
+│ └──────────┘                                                              │
+│ [+][−][↺]        [ Office · Scout · Quill · … · Reception ]               │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Height:** `calc(100dvh - var(--site-header-height))`. The variable
+  defaults to the header's CSS height (`h-14` plus its border) and the page
+  sets it from the header's measured height, so the office never scrolls
+  (at any zoom). Fullscreen (on the whole office, panels included) uses
+  `100dvh` and hides the site header as before.
+- **Page intro:** the eyebrow and paragraph moved into the ⓘ "About this
+  office" popover; the `h1` stays, visually hidden.
+- **One grid over the canvas:** areas `top`, `team`, `side`, `bottom`; the
+  canvas (or floor plan) and the card sit behind them. Panels take pointer
+  events, so clicks and wheels on them never reach the canvas.
+- **Panels:** the card surface at 95 % opacity, the cards' ring and radius;
+  they slide in only when motion is allowed. Large panels have **no backdrop
+  blur**: re-blurring them over a moving canvas every frame halved the walking
+  frame rate without a GPU (30 fps instead of 60, measured); small chips keep
+  their blur as before.
+
+| Width       | Default                                                                                                                                                                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ≥ 1280 px   | Team and Activity expanded                                                                                                                                                                                                                              |
+| 768–1279 px | Team as a strip of portraits with status icons; Activity as an icon with the unread count                                                                                                                                                               |
+| < 768 px    | No side panels: bottom tabs (Team · Activity · Rooms) open bottom sheets; the card and drawer are sheets too. One row of top controls: the Live tag, the worker pill, the zoom buttons and a "⋯" menu (Live/Demo, Office/Floor plan, About, fullscreen) |
+
+The owner's collapse and expand choices are remembered for the session
+(`sessionStorage`, read and written defensively). The worker-offline notice
+is a pill under the top bar that expands, at every width.
+
+### Polish
+
+- **Handoffs read at 1×:** the carried folder is 14×7 with its own dark edge
+  (the silhouette outline makes it two pixels), a highlight row and brighter
+  colors.
+- **Handoff while busy:** when the sender can't walk (working, failed, or
+  needed elsewhere) a small folder drops onto the receiver's desk (or the
+  reception desk) with a short pop, besides the activity entry. Walks are
+  never queued; under reduced motion there's no drop.
+- **New frames**, indexed pixel maps authored for SE and NE and mirrored:
+  stretch (4), look out of the window (4), nap (2), a seated wave (4).

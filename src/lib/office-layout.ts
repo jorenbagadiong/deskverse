@@ -144,7 +144,8 @@ const THEMED: Record<
   ledger: [
     { kind: "chart-wall", x: 0.4, z: 0.02, w: 2.2, d: 0.15, facing: "+z" },
     { kind: "filing-cabinet", x: 5.9, z: 0.05, w: 0.8, d: 0.6, facing: "+z" },
-    { kind: "beanbag", x: 5.6, z: 3.3, w: 0.9, d: 0.9 },
+    // Ledger naps here when off duty (DV-002C Phase 3): a seat like a chair.
+    { kind: "beanbag", x: 5.6, z: 3.3, w: 0.9, d: 0.9, seats: ["nap:ledger"] },
   ],
 }
 

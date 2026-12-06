@@ -13,6 +13,7 @@ import {
   layoutNameplates,
   nameplateRect,
   overlaps,
+  plaquesVisibleAt,
   type Rect,
 } from "@/lib/office-labels"
 
@@ -91,6 +92,18 @@ describe("room plaques", () => {
       // On (or just inside) the north or west wall: the far side in this view.
       expect(z - z0 <= 0.5 || x - x0 <= 0.5, room.id).toBe(true)
     }
+  })
+
+  it("room signs show from 2× zoom up, never at 1×", () => {
+    expect(plaquesVisibleAt(1)).toBe(false)
+    expect(plaquesVisibleAt(2)).toBe(true)
+    expect(plaquesVisibleAt(6)).toBe(true)
+  })
+
+  it("a sign never hides a status bubble", () => {
+    const plaques = [{ id: "plaque:tempo", rect: { x: 0, y: 0, w: 80, h: 22 } }]
+    const bubble = { x: 30, y: 10, w: 26, h: 26 }
+    expect([...hiddenPlaques(plaques, [bubble])]).toEqual(["plaque:tempo"])
   })
 
   it("a plaque a nameplate passes over is hidden for that frame", () => {

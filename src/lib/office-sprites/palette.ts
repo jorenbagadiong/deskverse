@@ -44,6 +44,8 @@ export const K = {
   folder: 31,
   folderShade: 32,
   coffee: 33,
+  /** The folder's highlight (Phase 3: it reads at 1×). */
+  folderHi: 34,
 } as const
 
 export type ColorKey = keyof typeof K
@@ -74,8 +76,9 @@ const BASE: Colors = {
   glasses: "#5b5170",
   white: "#ffffff",
   sweat: "#8fd3ff",
-  folder: "#f2c25b",
-  folderShade: "#c9973a",
+  folder: "#ffcc33",
+  folderShade: "#e09a12",
+  folderHi: "#fff4c4",
   coffee: "#6b3f2a",
 }
 
