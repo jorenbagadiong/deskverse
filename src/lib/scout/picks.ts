@@ -116,6 +116,16 @@ export interface RejectedCandidate {
   reasons: string[]
 }
 
+/** The owner's decision on one pick (Top picks → Approve / Skip). */
+export type PickDecision =
+  | {
+      status: "approved"
+      decidedAt: string
+      ticketId: string
+      ticketNumber: string
+    }
+  | { status: "skipped"; decidedAt: string }
+
 export interface PickList {
   date: string
   weekday: string

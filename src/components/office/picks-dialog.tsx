@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Dialog } from "radix-ui"
-import { ExternalLink, LoaderCircle, Upload, X } from "lucide-react"
+import { Check, ExternalLink, LoaderCircle, Upload, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
   NICHE_ANGLE_LABEL,
   PICK_SOURCE_LABEL,
   type Pick,
+  type PickDecision,
   type PickList,
 } from "@/lib/scout/picks"
 import { api } from "@/lib/tickets/client"
@@ -22,9 +23,71 @@ import { api } from "@/lib/tickets/client"
 
 export const PICKS_ENDPOINT = "/api/scout/picks"
 
+export const DECISIONS_ENDPOINT = "/api/scout/picks/decisions"
+
 interface PicksView {
   scan: { savedAt: string; products: number } | null
   list: PickList | null
+  decisions: Record<string, PickDecision>
+}
+
+interface RowActions {
+  decisions: Record<string, PickDecision>
+  busyKey: string | null
+  onApprove: (pick: Pick) => void
+  onSkip: (key: string) => void
+  onUndo: (key: string) => void
+}
+
+function StatusCell({ pick, a }: { pick: Pick; a: RowActions }) {
+  const key = pick.candidate.key
+  const d = a.decisions[key]
+  const busy = a.busyKey === key
+  if (d?.status === "approved")
+    return (
+      <div className="flex flex-col" data-pick-status="approved">
+        <span className="font-semibold text-status-completed">
+          Approved · {d.ticketNumber} created
+        </span>
+        <span className="text-muted-foreground">Ready for Scout</span>
+      </div>
+    )
+  if (d?.status === "skipped")
+    return (
+      <div className="flex items-center gap-2" data-pick-status="skipped">
+        <span className="text-muted-foreground">Skipped</span>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          onClick={() => a.onUndo(key)}
+        >
+          Undo
+        </Button>
+      </div>
+    )
+  return (
+    <div className="flex gap-1.5">
+      <Button
+        size="xs"
+        disabled={busy}
+        onClick={() => a.onApprove(pick)}
+        aria-label={`Approve ${pick.candidate.name}`}
+      >
+        <Check aria-hidden="true" />
+        Approve
+      </Button>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy}
+        onClick={() => a.onSkip(key)}
+        aria-label={`Skip ${pick.candidate.name}`}
+      >
+        Skip
+      </Button>
+    </div>
+  )
 }
 
 function safeHref(url: string | null) {
@@ -37,7 +100,15 @@ function safeHref(url: string | null) {
   }
 }
 
-function PickTable({ picks, label }: { picks: Pick[]; label: string }) {
+function PickTable({
+  picks,
+  label,
+  actions,
+}: {
+  picks: Pick[]
+  label: string
+  actions: RowActions
+}) {
   return (
     <div className="overflow-x-auto rounded-lg ring-1 ring-border">
       <table aria-label={label} className="w-full text-left text-xs">
@@ -50,6 +121,7 @@ function PickTable({ picks, label }: { picks: Pick[]; label: string }) {
             <th className="px-2 py-1.5 font-medium">Angle</th>
             <th className="px-2 py-1.5 font-medium">Why</th>
             <th className="px-2 py-1.5 text-right font-medium">Score</th>
+            <th className="px-2 py-1.5 font-medium">Status</th>
           </tr>
         </thead>
         <tbody>
@@ -98,6 +170,9 @@ function PickTable({ picks, label }: { picks: Pick[]; label: string }) {
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {p.score}
+                </td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  <StatusCell pick={p} a={actions} />
                 </td>
               </tr>
             )
@@ -155,6 +230,61 @@ export function PicksDialog({
     }
   }
 
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [approving, setApproving] = useState<Pick | null>(null)
+  const [link, setLink] = useState("")
+  const [formError, setFormError] = useState<string | null>(null)
+
+  async function decide(
+    body: Record<string, string>,
+    onError: (message: string) => void,
+  ) {
+    setBusyKey(body.key)
+    try {
+      const r = await api<{ decisions: Record<string, PickDecision> }>(
+        DECISIONS_ENDPOINT,
+        { method: "POST", body },
+      )
+      if (!r.ok) {
+        onError(r.error.message)
+        return false
+      }
+      setView((v) => (v ? { ...v, decisions: r.data.decisions } : v))
+      return true
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const actions: RowActions = {
+    decisions: view?.decisions ?? {},
+    busyKey,
+    onApprove: (pick) => {
+      setApproving(pick)
+      setLink("")
+      setFormError(null)
+    },
+    onSkip: (key) => void decide({ action: "skip", key }, setError),
+    onUndo: (key) => void decide({ action: "undo", key }, setError),
+  }
+
+  async function confirmApprove() {
+    if (!approving) return
+    const url = link.trim()
+    if (!/^https:\/\/\S+$/.test(url)) {
+      setFormError("Paste the full affiliate link, starting with https://")
+      return
+    }
+    const ok = await decide(
+      { action: "approve", key: approving.candidate.key, affiliateUrl: url },
+      setFormError,
+    )
+    if (ok) setApproving(null)
+  }
+
+  const approvedCount = Object.values(actions.decisions).filter(
+    (d) => d.status === "approved",
+  ).length
   const list = view?.list ?? null
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -162,7 +292,7 @@ export function PicksDialog({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs" />
         <Dialog.Content
           data-testid="picks-dialog"
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(60rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl bg-card p-4 text-card-foreground shadow-raised ring-1 ring-border"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(72rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl bg-card p-4 text-card-foreground shadow-raised ring-1 ring-border"
         >
           <header className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
@@ -174,6 +304,7 @@ export function PicksDialog({
                 {list
                   ? `${list.picks.length} of ${list.count} picks (${list.nicheSlots} home & kitchen, ${list.trendSlots} outside trends) from ${view!.scan!.products} scanned products, saved ${new Date(view!.scan!.savedAt).toLocaleString()}.`
                   : "Ranked from your latest trend scan: 10 on weekdays, 20 on Saturdays."}
+                {list ? ` ${approvedCount} approved.` : ""}
               </Dialog.Description>
             </div>
             <input
@@ -252,7 +383,11 @@ export function PicksDialog({
                   </p>
                 ))}
                 {list.picks.length ? (
-                  <PickTable picks={list.picks} label="Today's picks" />
+                  <PickTable
+                    picks={list.picks}
+                    label="Today's picks"
+                    actions={actions}
+                  />
                 ) : null}
                 {list.reserve.length ? (
                   <details className="text-xs">
@@ -261,7 +396,11 @@ export function PicksDialog({
                       today
                     </summary>
                     <div className="mt-2">
-                      <PickTable picks={list.reserve} label="Reserve" />
+                      <PickTable
+                        picks={list.reserve}
+                        label="Reserve"
+                        actions={actions}
+                      />
                     </div>
                   </details>
                 ) : null}
@@ -285,6 +424,72 @@ export function PicksDialog({
               </>
             ) : null}
           </div>
+          {approving ? (
+            <div
+              className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-black/50 p-4"
+              data-testid="approve-pick"
+            >
+              <form
+                className="flex w-full max-w-md flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-border"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void confirmApprove()
+                }}
+              >
+                <div>
+                  <h3 className="font-semibold">
+                    Approve “{approving.candidate.name}”
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    PHP {approving.candidate.pricePhp} ·{" "}
+                    {PICK_SOURCE_LABEL[approving.candidate.source]} ·{" "}
+                    {approving.candidate.angle
+                      ? NICHE_ANGLE_LABEL[approving.candidate.angle]
+                      : "Outside trend"}
+                  </p>
+                </div>
+                <label className="flex flex-col gap-1 text-sm font-medium">
+                  Your affiliate link
+                  <input
+                    autoFocus
+                    type="url"
+                    value={link}
+                    onChange={(e) => setLink(e.target.value)}
+                    placeholder="https://s.shopee.ph/…"
+                    className="h-10 rounded-lg bg-surface-sunken px-3 text-sm font-normal ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  <span className="text-xs font-normal text-muted-foreground">
+                    Copy it from the Shopee or TikTok Shop affiliate page. Never
+                    your password.
+                  </span>
+                </label>
+                <p className="rounded-lg bg-surface-sunken p-2 text-xs text-muted-foreground">
+                  Deskverse creates the affiliate ticket for you (name, price,
+                  shop, product link and your affiliate link).
+                </p>
+                {formError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {formError}
+                  </p>
+                ) : null}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setApproving(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={busyKey === approving.candidate.key}
+                  >
+                    Create ticket
+                  </Button>
+                </div>
+              </form>
+            </div>
+          ) : null}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -26,7 +26,11 @@ const product = (name: string, angle: string | null = "kitchen_hacks") => ({
 
 describe("saved trend scan", () => {
   it("is empty until a scan is saved", async () => {
-    expect(await loadPicks(root, SATURDAY)).toEqual({ scan: null, list: null })
+    expect(await loadPicks(root, SATURDAY)).toEqual({
+      scan: null,
+      list: null,
+      decisions: {},
+    })
   })
 
   it("saves a scan privately and ranks today's picks when read", async () => {
@@ -66,5 +70,38 @@ describe("saved trend scan", () => {
       JSON.stringify({ format: "trend-scan/1", candidates: [{ bad: true }] }),
     )
     await expect(loadPicks(root, SATURDAY)).rejects.toBeInstanceOf(ScanError)
+  })
+})
+
+describe("pick decisions", () => {
+  it("records a skip, undoes it, and validates actions", async () => {
+    const { applyPickAction, parsePickAction, PickActionError } =
+      await import("@/server/scout/picks-approve")
+    await saveTrendScan(root, [product("A")], SATURDAY)
+    const key = (await loadPicks(root, SATURDAY)).list!.picks[0].candidate.key
+    const db = {} as never
+    const skipped = await applyPickAction(db, root, { action: "skip", key })
+    expect(skipped[key].status).toBe("skipped")
+    expect((await loadPicks(root, SATURDAY)).decisions[key].status).toBe(
+      "skipped",
+    )
+    const undone = await applyPickAction(db, root, { action: "undo", key })
+    expect(undone[key]).toBeUndefined()
+    expect(() => parsePickAction({ action: "approve", key })).toThrow(
+      PickActionError,
+    )
+    expect(() => parsePickAction({ action: "delete", key })).toThrow(
+      PickActionError,
+    )
+    expect(
+      parsePickAction({ action: "approve", key, affiliateUrl: " https://x " }),
+    ).toEqual({ action: "approve", key, affiliateUrl: "https://x" })
+    await expect(
+      applyPickAction(db, root, {
+        action: "approve",
+        key: "missing",
+        affiliateUrl: "https://s.shopee.ph/x",
+      }),
+    ).rejects.toBeInstanceOf(PickActionError)
   })
 })

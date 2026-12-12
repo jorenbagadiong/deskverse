@@ -68,6 +68,18 @@ JSON file and saves it as the latest scan (`<data folder>/trend-scans/latest.jso
 ranked when the modal opens, so the count always matches today. API:
 `GET` / `PUT /api/scout/picks` (this computer only).
 
+### Approving a pick (no Tickets page)
+
+Each pick has **Approve** and **Skip**. Approve asks for your affiliate
+link, then creates the Affiliate Ticket for you: title and product name
+from the pick, your affiliate link, the listing as a reference, and price,
+shop, angle and commission in the notes. Approving the same pick again
+returns the same ticket. Skip can be undone. Decisions are kept in
+`<data folder>/trend-scans/decisions.json`; API: `POST
+/api/scout/picks/decisions`. The Tickets link is gone from the menu
+(`/tickets` still works). Starting Scout's research from the approval is
+the next step.
+
 ## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
 
 Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid

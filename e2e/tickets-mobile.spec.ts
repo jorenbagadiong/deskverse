@@ -13,7 +13,7 @@ test("creates and edits a ticket on a phone without sideways scrolling", async (
   await page.goto("/tickets")
   expect(await noHorizontalOverflow(page)).toBeLessThanOrEqual(0)
   const nav = page.getByRole("navigation", { name: "Main" })
-  await expect(nav.getByRole("link", { name: "Tickets" })).toBeVisible()
+  await expect(nav.getByRole("link", { name: "Tickets" })).toHaveCount(0)
   const navBox = (await nav.boundingBox())!
   expect(navBox.x + navBox.width).toBeLessThanOrEqual(
     page.viewportSize()!.width,

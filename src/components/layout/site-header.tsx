@@ -10,7 +10,8 @@ const nav = [
   // switcher fit: the logo is also a home link, and the design-system
   // showcase is the least needed page on a phone.
   { href: "/", label: "Overview", className: "max-[549px]:hidden" },
-  { href: "/tickets", label: "Tickets" },
+  // Tickets are made from Scout → Top picks in the office (Approve), so
+  // the Tickets page isn't in the menu; /tickets still works.
   { href: "/approvals", label: "Approvals" },
   { href: "/schedule", label: "Schedule" },
   { href: "/relay", label: "Relay" },
