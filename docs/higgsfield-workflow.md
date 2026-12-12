@@ -1,0 +1,101 @@
+# Claude + Higgsfield video workflow
+
+**Status:** Phase 1 implemented (picks, shot list, AI label rules). Phase 2
+(owner video upload, Pixel finishing, Vera checks, campaign pause) is next.
+
+Deskverse stays local-first. The owner uses Claude and Higgsfield by hand,
+with their own subscriptions; there is no API link to either service, and
+Deskverse never asks for account passwords.
+
+## The daily flow
+
+| Step | Who                | What happens                                                                                                                                                    |
+| ---- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Trend scan + Scout | The trend scan (Claude, by hand) lists Shopee / TikTok Shop products as JSON. `yarn scout:picks` screens and ranks them: 10 picks on weekdays, 20 on Saturdays. |
+| 2    | Owner              | Approves picks and adds each product's affiliate link to a ticket (never account credentials).                                                                  |
+| 3    | Quill              | Writes the hook, script, captions, hashtags and a Higgsfield shot list (one shot prompt per scene).                                                             |
+| 4    | Owner              | Approves the script, makes the video in Higgsfield and uploads the MP4. The campaign waits for the upload.                                                      |
+| 5    | Pixel              | Adds subtitles, the #ad disclosure and the AI-generated label to the uploaded video.                                                                            |
+| 6    | Vera               | Checks the finished video.                                                                                                                                      |
+| 7    | Owner              | Final approval in the Approval Inbox.                                                                                                                           |
+| 8    | Tempo + Relay      | Tempo schedules; Relay prepares the TikTok and Shopee Video posts with the affiliate link and the AI label.                                                     |
+
+## Step 1: picks (`src/lib/scout/picks.ts`)
+
+Scout still never browses: Shopee and TikTok Shop need JavaScript, logins
+and bot checks. The trend scan produces a JSON array; `yarn scout:picks
+<file> [--date YYYY-MM-DD]` reads it and prints the day's picks, a
+reserve list and the products that aren't eligible, with reasons.
+
+Rules:
+
+- Market Philippines, price PHP 100–1,000.
+- Only products with an affiliate program.
+- Shopee: only products whose seller offers **Commission Xtra**. Shopee
+  Video pays 0% base commission without it.
+- About 80% home & kitchen gadgets (kitchen hacks, small-space storage,
+  cleaning gadgets, money-saving / rainy-season items; pets as a side
+  niche) and 20% big outside trends, which are flagged.
+- Score (0–100): units sold (log scale, 50), top-seller rank (25),
+  commission rate (25). Unknown signals score 0.
+
+Settings (`.env.local`, see `src/server/scout/picks-config.ts`):
+
+| Variable                        | Default     |
+| ------------------------------- | ----------- |
+| `DESKVERSE_PICKS_WEEKDAY`       | 10          |
+| `DESKVERSE_PICKS_SATURDAY`      | 20          |
+| `DESKVERSE_PICKS_SUNDAY`        | 10          |
+| `DESKVERSE_PICKS_NICHE_PERCENT` | 80          |
+| `DESKVERSE_PICKS_MIN_PRICE_PHP` | 100         |
+| `DESKVERSE_PICKS_MAX_PRICE_PHP` | 1000        |
+| `DESKVERSE_PICKS_TIMEZONE`      | Asia/Manila |
+
+Trend scan format: see [`examples/trend-scan.example.json`](examples/trend-scan.example.json).
+Each product needs `name`, `source` (`shopee` or `tiktok_shop`) and
+`pricePhp`; `angle` is one of `kitchen_hacks`, `small_space_storage`,
+`cleaning_gadgets`, `money_saving`, `pets`, or `null` for an outside
+trend; `affiliate` has `available`, `commissionXtra` and `ratePercent`;
+`signals` has `sold` and `rank`.
+
+## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
+
+Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid
+list for the negative prompt, one shot per scene (prompt, camera move,
+length, voiceover, subtitle), a starting post caption with `#ad`, "Made
+with AI" and hashtags, and step-by-step owner instructions.
+
+The prompts ask Higgsfield to start from the product's own photo and to
+show no on-screen text (Pixel adds it), no faces or real people's
+likeness, no fake results, and no change in size, colour or shape. This
+follows TikTok's rules for AI-generated content.
+
+`validateScript` checks the shot list: one shot per scene, same subtitle
+and voiceover as the script, no guarantees or invented experiences in the
+prompts, and both `#ad` and the AI label in the post caption. Scripts
+written before this change have no shot list and stay valid.
+
+## Step 8: AI label in post text (`src/lib/relay/text.ts`)
+
+`postTemplate(name, { aiGenerated: true })` adds "Made with AI.", and
+`checkPostText(..., { aiGenerated: true })` refuses post text without a
+clear AI label. The owner must also switch on the platform's own
+"AI-generated content" setting when posting. Phase 2 sets `aiGenerated`
+from the deliverable.
+
+## Phase 2 (next)
+
+- **Campaign pause:** a new workflow version (`campaign-v2`) with an
+  `owner.video` stage between Quill and Pixel that returns `needs_input`
+  until the owner uploads the MP4, plus a migration. `campaign-v1` stays
+  for existing runs.
+- **Owner video upload:** a ticket page control to upload the Higgsfield
+  MP4 for a product, checked with FFprobe (H.264, 9:16, 15–60 s).
+- **Pixel finishing:** a `pixel.finish` handler that burns in the script's
+  subtitles, the #ad disclosure and the AI-generated label (FFmpeg
+  overlay) instead of the slideshow render, keeping any audio.
+- **Vera:** accept an audio track for imported videos (`expectAudio`),
+  confirm the AI label in real frames, and flag clips whose length doesn't
+  match the script.
+- **Relay:** add Shopee Video as a channel and pass `aiGenerated` from the
+  deliverable to the post text checks.
