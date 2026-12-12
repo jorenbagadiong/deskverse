@@ -28,6 +28,8 @@ import { RenderGate } from "@/server/video/render-gate"
 import { renderThreads } from "@/server/video/render-queue"
 import { resolveDataRoot } from "@/server/video/storage"
 import { createScoutHandler } from "@/server/scout/handler"
+import { createDatabase } from "@/server/db/pool"
+import { advanceApprovedPicks } from "@/server/scout/picks-pipeline"
 import { parseTestNetwork, testNetwork } from "@/server/scout/net/test-network"
 
 /**
@@ -165,11 +167,18 @@ async function start() {
     (await createRunner()("flock", ["--version"])).ok &&
     (await getFfmpegCapabilities()).status === "ready",
   )
+  // Approved top picks move on by themselves: Ready → Scout → Quill.
+  const drizzle = createDatabase(pool)
   const worker = new Worker({
     pool,
     registry,
     campaignCapable,
     ...config,
+    onTick: async () => {
+      await advanceApprovedPicks(drizzle, pool, dataRoot, {
+        researchAvailable: scout.retrieval,
+      })
+    },
   }).start()
 
   console.log(

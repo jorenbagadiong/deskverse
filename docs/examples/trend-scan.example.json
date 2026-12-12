@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Silicone sink strainer (set of 2)",
+    "source": "shopee",
+    "url": "https://shopee.ph/example-sink-strainer",
+    "market": "PH",
+    "pricePhp": 149,
+    "angle": "kitchen_hacks",
+    "affiliate": {
+      "available": true,
+      "commissionXtra": true,
+      "ratePercent": 12
+    },
+    "signals": { "sold": 12000, "rank": 3 },
+    "notes": "Example only"
+  },
+  {
+    "name": "Stackable fridge organizer bins",
+    "source": "tiktok_shop",
+    "url": "https://www.tiktok.com/view/product/example-bins",
+    "market": "PH",
+    "pricePhp": 399,
+    "angle": "small_space_storage",
+    "affiliate": {
+      "available": true,
+      "commissionXtra": false,
+      "ratePercent": 10
+    },
+    "signals": { "sold": 5000, "rank": null },
+    "notes": null
+  },
+  {
+    "name": "Mini electric fan with clip",
+    "source": "shopee",
+    "url": "https://shopee.ph/example-mini-fan",
+    "market": "PH",
+    "pricePhp": 259,
+    "angle": null,
+    "affiliate": {
+      "available": true,
+      "commissionXtra": false,
+      "ratePercent": 7
+    },
+    "signals": { "sold": 30000, "rank": 1 },
+    "notes": "Big trend, but no Commission Xtra"
+  }
+]

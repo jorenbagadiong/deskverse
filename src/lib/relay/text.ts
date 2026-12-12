@@ -24,6 +24,33 @@ const DISCLOSURES: { label: string; pattern: RegExp }[] = [
   { label: "paid partnership", pattern: /\bpaid partnership\b/i },
 ]
 
+/** The AI label the template adds when the video was made with AI (Higgsfield). */
+export const TEMPLATE_AI_LABEL = "Made with AI."
+
+/**
+ * Phrases accepted as a clear AI-generated label in the post text. TikTok
+ * also asks creators to switch on its own "AI-generated content" setting
+ * when posting; the text label is in addition to that, not instead of it.
+ */
+const AI_LABELS: RegExp[] = [
+  /\bmade with ai\b/i,
+  /\bai[- ]generated\b/i,
+  /\bgenerated (with|by) ai\b/i,
+  /\bcreated (with|by|using) ai\b/i,
+  /(^|[\s(])#(ai|aigenerated|madewithai)(?![\p{L}\p{N}_])/iu,
+]
+
+export const hasAiLabel = (text: string) => AI_LABELS.some((p) => p.test(text))
+
+/** Whether the text has a clear affiliate disclosure (#ad, Ad:, sponsored…). */
+export const hasAffiliateDisclosure = (text: string) =>
+  DISCLOSURES.some((d) => d.pattern.test(text))
+
+export interface PostTextOptions {
+  /** The video was made with AI (for example in Higgsfield). */
+  aiGenerated?: boolean
+}
+
 /**
  * Text limits per platform, from the platforms' public documentation at
  * the time of writing. Relay never posts in DV-007B1; re-verify these
@@ -68,12 +95,16 @@ export const LINK_PLACEMENT: Record<
 }
 
 /** The deterministic starting text. The owner must review and save it. */
-export function postTemplate(productName: string) {
+export function postTemplate(
+  productName: string,
+  { aiGenerated = false }: PostTextOptions = {},
+) {
   const name = productName.replace(/\s+/g, " ").trim()
   return [
     `Discover the ${name}.`,
     "",
     TEMPLATE_DISCLOSURE,
+    ...(aiGenerated ? [TEMPLATE_AI_LABEL] : []),
     "",
     "See the product link in the location indicated for this platform.",
   ].join("\n")
@@ -98,6 +129,7 @@ export function checkPostText(
   raw: unknown,
   platform: RelayPlatform,
   affiliateUrl: string,
+  { aiGenerated = false }: PostTextOptions = {},
 ): PostTextCheck {
   if (typeof raw !== "string")
     return { ok: false, problems: ["Send the post text as a string."] }
@@ -116,6 +148,10 @@ export function checkPostText(
   if (!disclosure)
     problems.push(
       'Add a clear affiliate disclosure, such as "#ad — I may earn a commission when you purchase through my link."',
+    )
+  if (aiGenerated && !hasAiLabel(text))
+    problems.push(
+      `This video was made with AI: add a clear label such as "${TEMPLATE_AI_LABEL}" (and switch on the platform's AI-generated content setting when you post).`,
     )
   for (const url of text.match(URL_PATTERN) ?? [])
     if (url.replace(/[.,;:!?)]+$/, "") !== affiliateUrl)

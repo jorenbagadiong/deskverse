@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 
 import { FormMessage, formatDate } from "@/components/tickets/fields"
+import { HiggsfieldPanel } from "@/components/tickets/higgsfield-panel"
 import { Button } from "@/components/ui/button"
 import {
   isActiveRun,
@@ -246,6 +247,7 @@ function ScriptView({
       >
         Disclosure on every scene: {d.disclosure.text}
       </p>
+      {d.higgsfield ? <HiggsfieldPanel plan={d.higgsfield} /> : null}
       {d.findings.length > 0 ? (
         <section aria-label="Validation notes" className="text-xs">
           <h5 className="font-semibold">Validation notes</h5>

@@ -1,3 +1,4 @@
+import { buildHiggsfieldPlan } from "@/lib/quill/higgsfield"
 import {
   QUILL_FORMAT,
   QUILL_TEMPLATES,
@@ -219,6 +220,7 @@ export function composeScript(input: ComposeInput): QuillScriptDocument {
       renderIssues,
       imageCount: images,
     },
+    higgsfield: buildHiggsfieldPlan(name, scenes),
     findings: [],
     excludedClaims: input.excluded,
     generatedAt: input.now.toISOString(),

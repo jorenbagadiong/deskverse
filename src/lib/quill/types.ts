@@ -1,3 +1,4 @@
+import type { HiggsfieldPlan } from "@/lib/quill/higgsfield"
 import type { ProductInfo, SceneKind } from "@/lib/video/types"
 
 /**
@@ -102,6 +103,11 @@ export interface QuillScriptDocument {
     renderIssues: string[]
     imageCount: number
   }
+  /**
+   * Higgsfield shot list for the owner (Higgsfield workflow). Absent on
+   * scripts written before it existed.
+   */
+  higgsfield?: HiggsfieldPlan
   findings: Finding[]
   excludedClaims: ExcludedClaim[]
   generatedAt: string

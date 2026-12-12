@@ -1,3 +1,4 @@
+import { AI_LABEL_TEXT, HIGGSFIELD_FORMAT } from "@/lib/quill/higgsfield"
 import type { Finding, QuillScriptDocument } from "@/lib/quill/types"
 import {
   MAX_SCENE_FRAMES,
@@ -39,6 +40,43 @@ export function textProblems(text: string): string | null {
   const topic = claimTopic(text)
   if (topic) return `touches a sensitive topic (${topic})`
   return null
+}
+
+/**
+ * The Higgsfield shot list must follow the script exactly (one shot per
+ * scene, same subtitle and voiceover), use safe wording, and keep both the
+ * #ad disclosure and the AI-generated label in the post caption.
+ */
+export function higgsfieldProblems(
+  doc: QuillScriptDocument,
+  withoutName: (text: string) => string = (t) => t,
+): string[] {
+  const plan = doc.higgsfield
+  if (!plan) return []
+  const out: string[] = []
+  if (plan.format !== HIGGSFIELD_FORMAT || plan.aspectRatio !== "9:16")
+    out.push("The Higgsfield shot list must be the 9:16 format.")
+  if (plan.shots.length !== doc.scenes.length)
+    out.push("The Higgsfield shot list needs exactly one shot per scene.")
+  plan.shots.forEach((shot, i) => {
+    const scene = doc.scenes[i]
+    if (
+      !scene ||
+      shot.sceneId !== scene.id ||
+      shot.caption !== scene.caption ||
+      shot.voiceover !== scene.narration
+    )
+      out.push(`Shot ${i + 1} doesn't match its script scene.`)
+    if (!shot.prompt || shot.prompt.length > 600)
+      out.push(`Shot ${i + 1}'s prompt must be 1–600 characters.`)
+    const problem = textProblems(withoutName(shot.prompt))
+    if (problem) out.push(`Shot ${i + 1}'s prompt ${problem}.`)
+  })
+  if (!/(^|\s)#ad\b/i.test(plan.postCaption))
+    out.push("The post caption must carry the #ad disclosure.")
+  if (!plan.postCaption.includes(AI_LABEL_TEXT))
+    out.push(`The post caption must say "${AI_LABEL_TEXT}".`)
+  return out
 }
 
 export function validateScript(
@@ -201,6 +239,8 @@ export function validateScript(
       "call-to-action",
       `Use a neutral call to action such as “${CALL_TO_ACTION.caption}”.`,
     )
+  if (doc.higgsfield)
+    higgsfieldProblems(doc, withoutName).forEach((m) => error("higgsfield", m))
   if (!doc.pixel.textCompatible)
     warn(
       "pixel-text",
