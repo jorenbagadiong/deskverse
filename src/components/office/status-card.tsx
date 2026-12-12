@@ -1,7 +1,14 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
-import { AlertCircle, ArrowUpRight, PanelRightOpen, X } from "lucide-react"
+import {
+  AlertCircle,
+  ArrowUpRight,
+  ListOrdered,
+  PanelRightOpen,
+  X,
+} from "lucide-react"
 
 import { StatusBadge } from "@/components/employees/status-badge"
 import { Button } from "@/components/ui/button"
@@ -9,6 +16,7 @@ import { roleLine, type StatusCardModel } from "@/lib/office-status-card"
 import { cn } from "@/lib/utils"
 
 import { ModeTag } from "./mode-tag"
+import { PicksDialog } from "./picks-dialog"
 import { PixelPortrait } from "./pixel-portrait"
 
 /**
@@ -53,6 +61,7 @@ export function StatusCard({
   docked?: boolean
 }) {
   const titleId = `status-card-${model.id}`
+  const [picksOpen, setPicksOpen] = useState(false)
   return (
     <section
       ref={ref}
@@ -176,6 +185,21 @@ export function StatusCard({
             ))}
           </ol>
         </div>
+      ) : null}
+
+      {model.id === "scout" ? (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-card-picks=""
+            onClick={() => setPicksOpen(true)}
+          >
+            <ListOrdered aria-hidden="true" />
+            Top picks
+          </Button>
+          <PicksDialog open={picksOpen} onOpenChange={setPicksOpen} />
+        </>
       ) : null}
 
       {(model.links.length > 0 && !compact) || onMore ? (

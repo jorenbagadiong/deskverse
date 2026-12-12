@@ -58,6 +58,16 @@ Each product needs `name`, `source` (`shopee` or `tiktok_shop`) and
 trend; `affiliate` has `available`, `commissionXtra` and `ratePercent`;
 `signals` has `sold` and `rank`.
 
+### Top picks in the office
+
+Click **Scout** in the office (or in the Team list), then **Top picks** on
+the status card. A modal shows today's picks as a table, a reserve list and
+the products that aren't eligible. **Load trend scan** in the modal picks a
+JSON file and saves it as the latest scan (`<data folder>/trend-scans/latest.json`);
+`yarn scout:picks <file> --save` does the same from the terminal. Picks are
+ranked when the modal opens, so the count always matches today. API:
+`GET` / `PUT /api/scout/picks` (this computer only).
+
 ## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
 
 Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid
