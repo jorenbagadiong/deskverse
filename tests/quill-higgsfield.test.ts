@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  ownerVideoProblems,
   AI_LABEL_TEXT,
   HIGGSFIELD_FORMAT,
   buildHiggsfieldPlan,
@@ -92,5 +93,27 @@ describe("Higgsfield shot list", () => {
     expect(
       higgsfieldProblems(docWith({ ...plan, shots: plan.shots.slice(1) })),
     ).toContain("The Higgsfield shot list needs exactly one shot per scene.")
+  })
+})
+
+describe("the owner's Higgsfield video", () => {
+  it("accepts vertical 9:16 videos of 5–90 seconds", () => {
+    expect(
+      ownerVideoProblems({ width: 1080, height: 1920, durationMs: 25_000 }),
+    ).toEqual([])
+    expect(
+      ownerVideoProblems({ width: 720, height: 1280, durationMs: 5_000 }),
+    ).toEqual([])
+  })
+  it("explains what to fix", () => {
+    expect(
+      ownerVideoProblems({ width: 1920, height: 1080, durationMs: 20_000 })[0],
+    ).toMatch(/not vertical 9:16/)
+    expect(
+      ownerVideoProblems({ width: 1080, height: 1920, durationMs: 3_000 })[0],
+    ).toMatch(/at least 5 s/)
+    expect(
+      ownerVideoProblems({ width: 1080, height: 1920, durationMs: 120_000 })[0],
+    ).toMatch(/90 s or less/)
   })
 })

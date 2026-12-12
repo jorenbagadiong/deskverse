@@ -1,13 +1,20 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Dialog } from "radix-ui"
-import { LoaderCircle, X } from "lucide-react"
+import {
+  CircleCheck,
+  LoaderCircle,
+  TriangleAlert,
+  Upload,
+  X,
+} from "lucide-react"
 
 import { HiggsfieldPanel } from "@/components/tickets/higgsfield-panel"
 import { Button } from "@/components/ui/button"
 import type { QuillScript } from "@/lib/quill/types"
-import { api } from "@/lib/tickets/client"
+import { api, uploadFile } from "@/lib/tickets/client"
+import { assetEndpoint, productEndpoint } from "@/lib/tickets/types"
 import { cn } from "@/lib/utils"
 
 /**
@@ -29,9 +36,144 @@ interface Item {
   createdAt: string
 }
 
+interface OwnerVideo {
+  assetId: string
+  width: number
+  height: number
+  durationMs: number
+  originalName: string
+  uploadedAt: string
+  problems: string[]
+}
+
 interface LatestView {
   scripts: Item[]
   script: (QuillScript & { ticketId: string }) | null
+  video: OwnerVideo | null
+}
+
+/**
+ * Step 4 of the daily flow: the owner uploads the MP4 made in Higgsfield.
+ * It is stored on the pick's ticket like any product video (checked with
+ * FFprobe there), then checked here for 9:16 and length.
+ */
+function VideoUpload({
+  ticketId,
+  productId,
+  video,
+  onUploaded,
+}: {
+  ticketId: string
+  productId: string
+  video: OwnerVideo | null
+  onUploaded: () => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [progress, setProgress] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function send(file: File) {
+    setError(null)
+    if (file.type !== "video/mp4") {
+      setError("Choose the MP4 file you downloaded from Higgsfield.")
+      return
+    }
+    setProgress(0)
+    const r = await uploadFile(
+      `${productEndpoint(ticketId, productId)}/assets`,
+      file,
+      setProgress,
+    )
+    setProgress(null)
+    if (input.current) input.current.value = ""
+    if (r.ok) onUploaded()
+    else setError(r.error.message)
+  }
+
+  return (
+    <section
+      aria-label="Your Higgsfield video"
+      data-testid="owner-video"
+      className="flex flex-col gap-2 rounded-lg p-2.5 text-sm ring-1 ring-border"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-semibold">Your Higgsfield video</h3>
+        <input
+          ref={input}
+          type="file"
+          accept="video/mp4"
+          className="sr-only"
+          aria-label="Choose your Higgsfield MP4"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) void send(file)
+          }}
+        />
+        <Button
+          size="xs"
+          variant={video ? "outline" : "default"}
+          disabled={progress !== null}
+          onClick={() => input.current?.click()}
+        >
+          {progress !== null ? (
+            <LoaderCircle className="animate-spin" aria-hidden="true" />
+          ) : (
+            <Upload aria-hidden="true" />
+          )}
+          {progress !== null
+            ? `Uploading ${Math.round(progress * 100)}%`
+            : video
+              ? "Replace video"
+              : "Upload MP4"}
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-status-failed">
+          {error}
+        </p>
+      ) : null}
+      {video ? (
+        <>
+          <video
+            controls
+            preload="metadata"
+            src={assetEndpoint(ticketId, productId, video.assetId)}
+            className="mx-auto max-h-64 rounded-md bg-black"
+          />
+          <p className="text-xs text-muted-foreground">
+            {video.originalName || "Video"} · {video.width}×{video.height} ·{" "}
+            {(video.durationMs / 1000).toFixed(1)} s · uploaded{" "}
+            {when(video.uploadedAt)}
+          </p>
+          {video.problems.length === 0 ? (
+            <p className="flex items-center gap-1 text-xs text-status-completed">
+              <CircleCheck className="size-3.5" aria-hidden="true" />
+              Vertical 9:16 and the right length. Ready for Pixel&apos;s
+              subtitles and labels.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1 text-xs text-status-waiting">
+              {video.problems.map((p) => (
+                <li key={p} className="flex gap-1">
+                  <TriangleAlert
+                    className="mt-0.5 size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  {p}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Make the clips from the shot list, join them into one vertical MP4
+          without text, and upload it here. Pixel adds the subtitles, #ad and
+          the AI label next.
+        </p>
+      )}
+    </section>
+  )
 }
 
 const KIND_LABEL = {
@@ -92,6 +234,7 @@ export function ScriptDialog({
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [reload, setReload] = useState(0)
 
   useEffect(() => {
     if (!open) return
@@ -113,7 +256,7 @@ export function ScriptDialog({
     return () => {
       cancelled = true
     }
-  }, [open, selected])
+  }, [open, selected, reload])
 
   const current = view?.script ?? null
   const item = view?.scripts.find((s) => s.id === current?.id)
@@ -198,7 +341,18 @@ export function ScriptDialog({
                   </button>
                 ))}
               </nav>
-              {current ? <ScriptBody script={current} /> : null}
+              {current ? (
+                <div className="flex min-w-0 flex-col gap-3">
+                  <VideoUpload
+                    key={current.id}
+                    ticketId={current.ticketId}
+                    productId={current.document.productId}
+                    video={view.video}
+                    onUploaded={() => setReload((n) => n + 1)}
+                  />
+                  <ScriptBody script={current} />
+                </div>
+              ) : null}
               {current?.document.higgsfield ? (
                 <HiggsfieldPanel plan={current.document.higgsfield} />
               ) : current ? (

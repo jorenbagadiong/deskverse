@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -29,6 +30,7 @@ import { testNetwork } from "@/server/scout/net/test-network"
 import { applyPickAction } from "@/server/scout/picks-approve"
 import { advanceApprovedPicks } from "@/server/scout/picks-pipeline"
 import { loadDecisions, saveTrendScan } from "@/server/scout/picks-store"
+import { recordAsset } from "@/server/tickets/repository"
 
 import { createScratchDatabase, type ScratchDatabase } from "./helpers"
 
@@ -192,5 +194,53 @@ describe("approving a top pick starts the work", () => {
     expect(latest.script?.document.higgsfield?.shots.length).toBe(
       latest.script?.document.scenes.length,
     )
+    expect(latest.video).toBeNull()
+
+    // The owner uploads the Higgsfield MP4: a landscape one needs a fix,
+    // then a vertical one replaces it and the pick says "Video uploaded".
+    const productId = latest.script!.document.productId
+    const upload = (width: number, height: number) =>
+      recordAsset(
+        db,
+        ticketId,
+        productId,
+        {
+          id: randomUUID(),
+          kind: "video",
+          mimeType: "video/mp4",
+          extension: "mp4",
+          byteSize: 1_000,
+          sha256: "0".repeat(64),
+          width,
+          height,
+          durationMs: 20_000,
+          originalName: "higgsfield.mp4",
+        },
+        { imagesPerProduct: 10, videosPerProduct: 5, maxTicketBytes: 1e9 },
+      )
+    await upload(1920, 1080)
+    const wide = (await advanceApprovedPicks(db, pool, root, on))[kettleKey]
+    expect(wide.stage).toBe("video-ready")
+    if (wide.stage === "video-ready")
+      expect(wide.problems.join(" ")).toMatch(/not vertical 9:16/)
+    await sleep(20)
+    await upload(1080, 1920)
+    const tall = (await advanceApprovedPicks(db, pool, root, on))[kettleKey]
+    expect(tall).toMatchObject({ stage: "video-ready", problems: [] })
+    const after = await latestScripts(pool)
+    expect(after.video).toMatchObject({
+      width: 1080,
+      height: 1920,
+      problems: [],
+    })
+    // The upload sent the ticket back to Draft; nothing new was started.
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM campaign_runs WHERE ticket_id = $1",
+          [ticketId],
+        )
+      ).rows[0].n,
+    ).toBe(2)
   }, 120_000)
 })

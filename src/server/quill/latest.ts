@@ -2,6 +2,10 @@ import type pg from "pg"
 
 import type { QuillScript } from "@/lib/quill/types"
 import { formatTicketNumber } from "@/lib/tickets/types"
+import {
+  ownerVideoForScript,
+  type OwnerVideoView,
+} from "@/server/quill/owner-video"
 import { getScript } from "@/server/quill/store"
 
 /**
@@ -23,6 +27,8 @@ export interface LatestScriptItem {
 export interface LatestScripts {
   scripts: LatestScriptItem[]
   script: (QuillScript & { ticketId: string }) | null
+  /** The owner's Higgsfield video for that script, once uploaded. */
+  video: OwnerVideoView | null
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -76,5 +82,6 @@ export async function latestScripts(
   return {
     scripts,
     script: script && pick ? { ...script, ticketId: pick.ticket_id } : null,
+    video: script ? await ownerVideoForScript(pool, script.id) : null,
   }
 }

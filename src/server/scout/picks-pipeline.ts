@@ -9,6 +9,7 @@ import {
   QUILL_WORKFLOW,
   RESEARCH_WORKFLOW,
 } from "@/server/orchestrator/workflows"
+import { ownerVideoForScript } from "@/server/quill/owner-video"
 import { loadDecisions } from "@/server/scout/picks-store"
 import { verifyScoutReport } from "@/server/scout/store"
 import { changeStatus, TicketError } from "@/server/tickets/repository"
@@ -86,8 +87,18 @@ export async function advancePick(
         [quill.id],
       )
     ).rows[0]
-    if (DONE.includes(quill.status) && script)
-      return { stage: "script-ready", runId: quill.id, scriptId: script.id }
+    if (DONE.includes(quill.status) && script) {
+      // 5. Waiting for the owner's Higgsfield video (uploaded in the office).
+      const video = await ownerVideoForScript(pool, script.id)
+      return video
+        ? {
+            stage: "video-ready",
+            runId: quill.id,
+            scriptId: script.id,
+            problems: video.problems,
+          }
+        : { stage: "script-ready", runId: quill.id, scriptId: script.id }
+    }
     return {
       stage: "script-stopped",
       runId: quill.id,

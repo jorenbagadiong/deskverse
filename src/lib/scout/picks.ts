@@ -366,3 +366,10 @@ export type PickProgress =
   | { stage: "writing"; runId: string }
   | { stage: "script-stopped"; runId: string; message: string }
   | { stage: "script-ready"; runId: string; scriptId: string }
+  | {
+      stage: "video-ready"
+      runId: string
+      scriptId: string
+      /** Empty when the video is fine (vertical 9:16, 5–90 s). */
+      problems: string[]
+    }

@@ -103,6 +103,18 @@ Quill's status card in the office has **Latest script**: the ten newest
 scripts (`GET /api/quill/latest`), with the hook, scenes and voiceover,
 and the Higgsfield shot list with Copy buttons.
 
+## Uploading your Higgsfield video (step 4)
+
+In Quill's **Latest script** window, **Upload MP4** stores the video on
+the pick's ticket, like any product video (MP4 only, checked with FFprobe;
+`DESKVERSE_TICKET_MAX_VIDEO_MB` limits the size). The window then plays
+it and checks it is vertical 9:16 and 5–90 s long
+(`ownerVideoProblems`). The newest video uploaded after the script is the
+one used; **Replace video** uploads another. The Top picks table shows
+"Script ready · waiting for your video", then "Video uploaded" (or what
+to fix). Uploading puts the ticket back to Draft, as any edit does;
+nothing new starts. Pixel's subtitles, #ad and AI label come next.
+
 ## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
 
 Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid

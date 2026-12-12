@@ -134,3 +134,36 @@ export function buildHiggsfieldPlan(
     ],
   }
 }
+
+/** The owner's finished Higgsfield video, as stored on the ticket. */
+export interface OwnerVideo {
+  width: number
+  height: number
+  durationMs: number
+}
+
+/** Shortest and longest video Pixel will finish (TikTok and Shopee Video). */
+export const OWNER_VIDEO_LIMITS = { minSeconds: 5, maxSeconds: 90 } as const
+
+/**
+ * What is wrong with an uploaded Higgsfield video, in plain words (empty
+ * when it is fine): it must be vertical 9:16 and 5–90 seconds long.
+ */
+export function ownerVideoProblems(video: OwnerVideo): string[] {
+  const problems: string[] = []
+  const ratio = video.width / video.height
+  if (!(ratio > 0) || Math.abs(ratio - 9 / 16) > 0.02)
+    problems.push(
+      `It's ${video.width}×${video.height}, not vertical 9:16. Export it again as 9:16 (for example 1080×1920).`,
+    )
+  const seconds = video.durationMs / 1000
+  if (seconds < OWNER_VIDEO_LIMITS.minSeconds)
+    problems.push(
+      `It's only ${seconds.toFixed(1)} s long. Make it at least ${OWNER_VIDEO_LIMITS.minSeconds} s.`,
+    )
+  else if (seconds > OWNER_VIDEO_LIMITS.maxSeconds)
+    problems.push(
+      `It's ${Math.round(seconds)} s long. Keep it to ${OWNER_VIDEO_LIMITS.maxSeconds} s or less.`,
+    )
+  return problems
+}

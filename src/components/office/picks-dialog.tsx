@@ -58,11 +58,26 @@ export function progressText(p: PickProgress | undefined): {
       }
     case "script-ready":
       return {
-        text: "Script ready · open Quill",
-        detail: null,
+        text: "Script ready · waiting for your video",
+        detail:
+          "Open Quill's Latest script, make the video in Higgsfield, then upload it there.",
         moving: false,
         tone: "ok",
       }
+    case "video-ready":
+      return p.problems.length === 0
+        ? {
+            text: "Video uploaded",
+            detail: null,
+            moving: false,
+            tone: "ok",
+          }
+        : {
+            text: "Video uploaded · needs a fix",
+            detail: p.problems.join(" "),
+            moving: false,
+            tone: "stop",
+          }
     case "research-off":
       return {
         text: "Waiting: Scout's research is off",
