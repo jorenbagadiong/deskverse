@@ -115,6 +115,32 @@ one used; **Replace video** uploads another. The Top picks table shows
 to fix). Uploading puts the ticket back to Draft, as any edit does;
 nothing new starts. Pixel's subtitles, #ad and AI label come next.
 
+## Finish, check, approve and post (steps 5–8)
+
+All in Quill's **Latest script** window, under your uploaded video:
+
+- **Pixel · Finish with Pixel** (`src/server/higgsfield/finish.ts`): FFmpeg
+  burns one subtitle per scene (Quill's captions, stretched to the real
+  length) and "#ad · Made with AI" at the top of every frame. Output:
+  1080×1920 H.264, your sound kept. Stored in
+  `<data>/higgsfield/<script>/<finish>/` with `finish.json` (inputs,
+  filter, SHA-256). Uploading a new video starts over.
+- **Vera** (`src/server/higgsfield/review.ts`): checks the file's SHA-256,
+  1080×1920 H.264, same length, sound (a warning if there is none),
+  labels and subtitles, black picture (blackdetect) and lineage (same
+  script and upload). Any fail blocks approval.
+- **Your approval + Relay** (`src/server/higgsfield/approve.ts`): edit the
+  TikTok and Shopee Video post text (must have #ad and "Made with AI"; a
+  link may only be your affiliate link; Shopee Video kept to 150
+  characters, limit not verified), then **Approve**. Relay writes
+  `packages/<tiktok|shopee_video>/` with video.mp4, post.txt and
+  manifest.json, and shows the posting steps (TikTok's AI-generated
+  content setting; Shopee's Add Products tag). Nothing is posted for you.
+
+This lane is separate from the older slideshow flow (Pixel render jobs,
+the Vera queue, Tempo and Relay publications in the database), which
+stays as it was. Scheduling (Tempo) isn't wired to this lane yet.
+
 ## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
 
 Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid

@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react"
 
+import { FinishPanel } from "@/components/office/finish-panel"
 import { HiggsfieldPanel } from "@/components/tickets/higgsfield-panel"
 import { Button } from "@/components/ui/button"
 import type { QuillScript } from "@/lib/quill/types"
@@ -350,6 +351,12 @@ export function ScriptDialog({
                     video={view.video}
                     onUploaded={() => setReload((n) => n + 1)}
                   />
+                  {view.video && view.video.problems.length === 0 ? (
+                    <FinishPanel
+                      scriptId={current.id}
+                      videoAssetId={view.video.assetId}
+                    />
+                  ) : null}
                   <ScriptBody script={current} />
                 </div>
               ) : null}

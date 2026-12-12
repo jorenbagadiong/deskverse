@@ -64,6 +64,29 @@ export function progressText(p: PickProgress | undefined): {
         moving: false,
         tone: "ok",
       }
+    case "finished":
+      return p.passed
+        ? {
+            text: "Finished · Vera passed · waiting for your approval",
+            detail:
+              "Open Quill's Latest script to check the posts and approve.",
+            moving: false,
+            tone: "ok",
+          }
+        : {
+            text: "Finished · Vera found a problem",
+            detail: "Open Quill's Latest script to see what to fix.",
+            moving: false,
+            tone: "stop",
+          }
+    case "approved":
+      return {
+        text: "Approved · ready to post",
+        detail:
+          "Download the TikTok and Shopee Video packages in Quill's Latest script.",
+        moving: false,
+        tone: "ok",
+      }
     case "video-ready":
       return p.problems.length === 0
         ? {

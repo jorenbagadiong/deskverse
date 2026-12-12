@@ -373,3 +373,5 @@ export type PickProgress =
       /** Empty when the video is fine (vertical 9:16, 5–90 s). */
       problems: string[]
     }
+  | { stage: "finished"; runId: string; scriptId: string; passed: boolean }
+  | { stage: "approved"; runId: string; scriptId: string }

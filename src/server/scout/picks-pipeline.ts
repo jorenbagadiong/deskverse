@@ -9,6 +9,9 @@ import {
   QUILL_WORKFLOW,
   RESEARCH_WORKFLOW,
 } from "@/server/orchestrator/workflows"
+import { readApproval } from "@/server/higgsfield/approve"
+import { latestFinish } from "@/server/higgsfield/finish"
+import { readReview } from "@/server/higgsfield/review"
 import { ownerVideoForScript } from "@/server/quill/owner-video"
 import { loadDecisions } from "@/server/scout/picks-store"
 import { verifyScoutReport } from "@/server/scout/store"
@@ -36,6 +39,8 @@ const rid = (prefix: string, ...parts: string[]) =>
 export interface AdvanceOptions {
   /** Whether Scout research can run here (DESKVERSE_SCOUT_RETRIEVAL=on). */
   researchAvailable: boolean
+  /** The data folder, to see finished videos and approvals. */
+  dataRoot?: string
 }
 
 async function latestRun(pool: pg.Pool, ticketId: string, workflow: string) {
@@ -90,6 +95,28 @@ export async function advancePick(
     if (DONE.includes(quill.status) && script) {
       // 5. Waiting for the owner's Higgsfield video (uploaded in the office).
       const video = await ownerVideoForScript(pool, script.id)
+      // 6–8. Pixel's finish, Vera's check and the owner's approval
+      // (started from the office; read from the data folder).
+      const finish =
+        video && options.dataRoot
+          ? await latestFinish(options.dataRoot, script.id)
+          : null
+      if (
+        finish &&
+        finish.source.assetId === video?.assetId &&
+        options.dataRoot
+      ) {
+        const approval = await readApproval(options.dataRoot, finish)
+        if (approval)
+          return { stage: "approved", runId: quill.id, scriptId: script.id }
+        const review = await readReview(options.dataRoot, finish)
+        return {
+          stage: "finished",
+          runId: quill.id,
+          scriptId: script.id,
+          passed: review?.passed ?? false,
+        }
+      }
       return video
         ? {
             stage: "video-ready",
@@ -218,7 +245,10 @@ export async function advanceApprovedPicks(
   for (const [key, d] of Object.entries(decisions)) {
     if (d.status !== "approved") continue
     try {
-      out[key] = await advancePick(db, pool, d.ticketId, options)
+      out[key] = await advancePick(db, pool, d.ticketId, {
+        dataRoot: root,
+        ...options,
+      })
     } catch (error) {
       out[key] = {
         stage: "draft",

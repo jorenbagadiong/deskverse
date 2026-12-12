@@ -42,6 +42,10 @@ const AI_LABELS: RegExp[] = [
 
 export const hasAiLabel = (text: string) => AI_LABELS.some((p) => p.test(text))
 
+/** Whether the text has a clear affiliate disclosure (#ad, Ad:, sponsored…). */
+export const hasAffiliateDisclosure = (text: string) =>
+  DISCLOSURES.some((d) => d.pattern.test(text))
+
 export interface PostTextOptions {
   /** The video was made with AI (for example in Higgsfield). */
   aiGenerated?: boolean
