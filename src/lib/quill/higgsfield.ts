@@ -52,7 +52,6 @@ export const HIGGSFIELD_AVOID =
   "people's faces, celebrities or any real person's likeness, hands that look fake, on-screen text, captions, logos or watermarks, a different product, changed size, colour or shape, fake before/after results, price tags, star ratings"
 
 export const DEFAULT_HASHTAGS = [
-  "#ad",
   "#homefinds",
   "#kitchenfinds",
   "#homehacks",
@@ -78,13 +77,13 @@ const BENEFIT_CAMERAS = [
 
 const lower = (s: string) => s.replace(/[.!?]+$/, "").trim()
 
-function promptFor(scene: QuillScene, productName: string, index: number) {
+function promptFor(scene: QuillScene, productName: string) {
   if (scene.kind === "hook")
     return `Hero shot of the ${productName} (match the reference photo exactly) standing on a clean kitchen counter in a bright home. The product is the clear focus. Leave empty space at the top and bottom for subtitles.`
   if (scene.kind === "call-to-action")
     return `Final hero shot of the ${productName} (match the reference photo exactly) on a tidy surface, softly lit, product centred and still for the last second. Leave empty space at the top and bottom for subtitles.`
   const feature = lower(scene.caption)
-  return `Show the ${productName} (match the reference photo exactly) in a home setting, focusing on this point only: "${feature}". Show nothing the point doesn't say. Shot ${index + 1}.`
+  return `Show the ${productName} (match the reference photo exactly) in a home setting, focusing on this point only: "${feature}". Show nothing the point doesn't say.`
 }
 
 export function buildHiggsfieldPlan(
@@ -100,7 +99,7 @@ export function buildHiggsfieldPlan(
       sceneId: scene.id,
       order: i + 1,
       durationSeconds: Math.max(3, Math.round(scene.durationMs / 1000)),
-      prompt: promptFor(scene, productName, i),
+      prompt: promptFor(scene, productName),
       camera,
       voiceover: scene.narration,
       caption: scene.caption,

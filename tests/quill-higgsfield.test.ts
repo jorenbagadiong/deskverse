@@ -61,11 +61,11 @@ describe("Higgsfield shot list", () => {
 
   it("puts #ad, the AI label and hashtags in the post caption", () => {
     const plan = buildHiggsfieldPlan("Sink Strainer", SCENES, {
-      hashtags: ["#ad", "#homefinds", "#homefinds", " "],
+      hashtags: ["#homefinds", "#homefinds", " "],
     })
     expect(plan.postCaption).toContain("#ad —")
     expect(plan.postCaption).toContain(AI_LABEL_TEXT)
-    expect(plan.hashtags).toEqual(["#ad", "#homefinds"])
+    expect(plan.hashtags).toEqual(["#homefinds"])
   })
 
   it("passes validation and catches drift from the script", () => {
