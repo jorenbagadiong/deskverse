@@ -80,6 +80,29 @@ returns the same ticket. Skip can be undone. Decisions are kept in
 (`/tickets` still works). Starting Scout's research from the approval is
 the next step.
 
+## After Approve: the work starts by itself (`src/server/scout/picks-pipeline.ts`)
+
+Approving a pick creates its ticket, then `advanceApprovedPicks` moves it on:
+
+1. The ticket is marked **Ready** (same checks as the Tickets page).
+2. **Scout** starts researching from the pick's product page
+   (`scout-research-v1`). Needs `DESKVERSE_SCOUT_RETRIEVAL=on`; a pick
+   without a product URL waits ("no product page to research").
+3. When Scout's report is in (verified, `complete`), **Quill** starts
+   (`quill-script-v1`) from it.
+4. When Quill is done, the pick says **Script ready**.
+
+It runs on the worker's loop (every 5 s, `yarn worker:start`) and when the
+Top picks window loads (it refreshes every 5 s while open). Request ids
+come from the ticket and report, so it never starts a run twice. Stopped
+runs are shown with their reason; retry them from the ticket.
+
+## Quill's Latest script window
+
+Quill's status card in the office has **Latest script**: the ten newest
+scripts (`GET /api/quill/latest`), with the hook, scenes and voiceover,
+and the Higgsfield shot list with Copy buttons.
+
 ## Step 3: Higgsfield shot list (`src/lib/quill/higgsfield.ts`)
 
 Every new Quill script includes `higgsfield`: a 9:16 style line, an avoid

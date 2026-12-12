@@ -1,0 +1,196 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
+
+import type pg from "pg"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import {
+  FIXTURE_PRODUCTS,
+  startFixtureSites,
+  type FixtureSites,
+} from "../../scripts/scout/fixture-sites"
+import { journal } from "@/server/db/journal"
+import { migrationsFolder, runMigrations } from "@/server/db/migrations"
+import {
+  createDatabase,
+  createPool,
+  type DeskverseDatabase,
+} from "@/server/db/pool"
+import { createRegistry } from "@/server/orchestrator/workflows"
+import { Worker } from "@/server/orchestrator/worker"
+import { createQuillHandler } from "@/server/quill/handler"
+import { latestScripts } from "@/server/quill/latest"
+import { readQuillConfig } from "@/server/quill/ollama"
+import { readScoutConfig } from "@/server/scout/config"
+import { createScoutHandler } from "@/server/scout/handler"
+import { testNetwork } from "@/server/scout/net/test-network"
+import { applyPickAction } from "@/server/scout/picks-approve"
+import { advanceApprovedPicks } from "@/server/scout/picks-pipeline"
+import { loadDecisions, saveTrendScan } from "@/server/scout/picks-store"
+
+import { createScratchDatabase, type ScratchDatabase } from "./helpers"
+
+/**
+ * Higgsfield workflow on real PostgreSQL (scratch database, fixture
+ * sites): approving a top pick marks its ticket Ready and starts Scout;
+ * when Scout's report is in, Quill starts by itself; the script and its
+ * Higgsfield shot list then show in the office's Quill window.
+ */
+
+let scratch: ScratchDatabase
+let pool: pg.Pool
+let db: DeskverseDatabase
+let sites: FixtureSites
+let root = ""
+
+beforeAll(async () => {
+  scratch = await createScratchDatabase("picks")
+  pool = createPool(scratch.config, { max: 10 })
+  await runMigrations(pool, journal, migrationsFolder())
+  db = createDatabase(pool)
+  sites = await startFixtureSites()
+  root = await mkdtemp(path.join(os.tmpdir(), "dv-picks-"))
+})
+afterAll(async () => {
+  await pool?.end()
+  await sites?.close()
+  await scratch?.drop()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+const product = (name: string, url: string | null) => ({
+  name,
+  source: "tiktok_shop",
+  url,
+  market: "PH",
+  pricePhp: 899,
+  angle: "kitchen_hacks",
+  affiliate: { available: true, commissionXtra: false, ratePercent: 10 },
+  signals: { sold: 9000, rank: 1 },
+  notes: null,
+})
+
+async function until<T>(
+  check: () => Promise<T | null>,
+  timeoutMs = 60_000,
+): Promise<T> {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() > end) throw new Error("timed out")
+    await sleep(100)
+  }
+}
+
+describe("approving a top pick starts the work", () => {
+  it("goes Ready → Scout → Quill by itself, once", async () => {
+    const kettle = FIXTURE_PRODUCTS.kettle
+    const view = await saveTrendScan(root, [
+      product(kettle.name, kettle.references[0].url),
+      product("Folding dish rack", null),
+    ])
+    const keyOf = (name: string) =>
+      [...view.list!.picks, ...view.list!.reserve].find(
+        (p) => p.candidate.name === name,
+      )!.candidate.key
+    const kettleKey = keyOf(kettle.name)
+    const rackKey = keyOf("Folding dish rack")
+
+    const off = { researchAvailable: false }
+    const on = { researchAvailable: true }
+    await applyPickAction(db, root, {
+      action: "approve",
+      key: kettleKey,
+      affiliateUrl: kettle.affiliateUrl,
+    })
+    await applyPickAction(db, root, {
+      action: "approve",
+      key: rackKey,
+      affiliateUrl: "https://go.affiliate.example/track?id=rack",
+    })
+
+    // Research switched off: the ticket is Ready, nothing else starts.
+    const first = await advanceApprovedPicks(db, pool, root, off)
+    expect(first[kettleKey].stage).toBe("research-off")
+    const decision = (await loadDecisions(root))[kettleKey]
+    if (decision?.status !== "approved") throw new Error("not approved")
+    const ticketId = decision.ticketId
+    expect(
+      (
+        await pool.query("SELECT status FROM affiliate_tickets WHERE id = $1", [
+          ticketId,
+        ])
+      ).rows[0].status,
+    ).toBe("ready")
+
+    // Research on: Scout starts, once; the pick without a product page waits.
+    const second = await advanceApprovedPicks(db, pool, root, on)
+    expect(second[kettleKey].stage).toBe("researching")
+    expect(second[rackKey].stage).toBe("needs-reference")
+    const again = await advanceApprovedPicks(db, pool, root, on)
+    expect(again[kettleKey]).toEqual(second[kettleKey])
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM campaign_runs WHERE ticket_id = $1",
+          [ticketId],
+        )
+      ).rows[0].n,
+    ).toBe(1)
+
+    // The worker runs Scout, then (on its own loop) starts Quill.
+    const worker = new Worker({
+      pool,
+      registry: createRegistry({
+        verification: false,
+        production: [
+          createScoutHandler({
+            config: readScoutConfig({
+              DESKVERSE_SCOUT_RETRIEVAL: "on",
+              DESKVERSE_SCOUT_HOST_INTERVAL_MS: "0",
+            }),
+            network: testNetwork({ port: sites.port }),
+          }),
+          createQuillHandler({ pool, config: readQuillConfig({}) }),
+        ],
+      }),
+      leaseMs: 3_000,
+      pollMs: 50,
+      tickMs: 500,
+      log: () => {},
+      onTick: async () => {
+        await advanceApprovedPicks(db, pool, root, on)
+      },
+    }).start()
+    try {
+      const ready = await until(async () => {
+        const p = (await advanceApprovedPicks(db, pool, root, on))[kettleKey]
+        if (p.stage === "research-stopped" || p.stage === "script-stopped")
+          throw new Error(p.message)
+        return p.stage === "script-ready" ? p : null
+      })
+      expect(ready.stage).toBe("script-ready")
+    } finally {
+      await worker.stop()
+    }
+    const runs = (
+      await pool.query(
+        "SELECT workflow FROM campaign_runs WHERE ticket_id = $1 ORDER BY created_at",
+        [ticketId],
+      )
+    ).rows.map((r) => r.workflow)
+    expect(runs).toEqual(["scout-research-v1", "quill-script-v1"])
+
+    // The office's Quill window shows it, with the Higgsfield shot list.
+    const latest = await latestScripts(pool)
+    expect(latest.scripts).toHaveLength(1)
+    expect(latest.scripts[0].ticketNumber).toMatch(/^AFT-\d+/)
+    expect(latest.script?.integrity).toBe("verified")
+    expect(latest.script?.document.higgsfield?.shots.length).toBe(
+      latest.script?.document.scenes.length,
+    )
+  }, 120_000)
+})

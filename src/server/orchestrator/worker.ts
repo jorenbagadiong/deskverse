@@ -54,6 +54,12 @@ export interface WorkerOptions {
   shutdownGraceMs?: number
   retry?: RetryPolicy
   log?: (line: string) => void
+  /**
+   * Extra work on the loop, at most every tickMs (default 5 s), e.g.
+   * moving approved top picks on. Errors are logged, never thrown.
+   */
+  onTick?: () => Promise<void>
+  tickMs?: number
 }
 
 export function newWorkerId() {
@@ -79,6 +85,9 @@ export class Worker {
   private readonly graceMs: number
   private readonly retry: RetryPolicy
   private readonly log: (line: string) => void
+  private readonly onTick: (() => Promise<void>) | null
+  private readonly tickMs: number
+  private lastTick = 0
   private readonly active = new Map<string, Active>()
   private stopping = false
   private lastCheckIn = 0
@@ -96,6 +105,8 @@ export class Worker {
     this.graceMs = options.shutdownGraceMs ?? 20_000
     this.retry = options.retry ?? DEFAULT_RETRY_POLICY
     this.log = options.log ?? ((line) => console.log(line))
+    this.onTick = options.onTick ?? null
+    this.tickMs = Math.max(500, options.tickMs ?? 5_000)
   }
 
   start() {
@@ -122,6 +133,14 @@ export class Worker {
           () => (this.lastCheckIn = Date.now()),
           () => {},
         )
+      if (this.onTick && Date.now() - this.lastTick >= this.tickMs) {
+        this.lastTick = Date.now()
+        await this.onTick().catch((error: unknown) =>
+          this.log(
+            `[worker ${this.id}] background step failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+      }
       try {
         await recoverExpiredLeases(this.pool, this.retry)
         while (!this.stopping && this.active.size < this.slots) {

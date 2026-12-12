@@ -11,6 +11,7 @@ import {
   type Pick,
   type PickDecision,
   type PickList,
+  type PickProgress,
 } from "@/lib/scout/picks"
 import { api } from "@/lib/tickets/client"
 
@@ -29,10 +30,80 @@ interface PicksView {
   scan: { savedAt: string; products: number } | null
   list: PickList | null
   decisions: Record<string, PickDecision>
+  progress?: Record<string, PickProgress>
+}
+
+/** What the owner reads for each stage, and whether it is still moving. */
+export function progressText(p: PickProgress | undefined): {
+  text: string
+  detail: string | null
+  moving: boolean
+  tone: "ok" | "wait" | "stop"
+} {
+  if (!p) return { text: "Starting…", detail: null, moving: true, tone: "wait" }
+  switch (p.stage) {
+    case "researching":
+      return {
+        text: "Scout is researching…",
+        detail: null,
+        moving: true,
+        tone: "wait",
+      }
+    case "writing":
+      return {
+        text: "Quill is writing the script…",
+        detail: null,
+        moving: true,
+        tone: "wait",
+      }
+    case "script-ready":
+      return {
+        text: "Script ready · open Quill",
+        detail: null,
+        moving: false,
+        tone: "ok",
+      }
+    case "research-off":
+      return {
+        text: "Waiting: Scout's research is off",
+        detail: p.message,
+        moving: false,
+        tone: "stop",
+      }
+    case "needs-reference":
+      return {
+        text: "Waiting: no product page to research",
+        detail: p.message,
+        moving: false,
+        tone: "stop",
+      }
+    case "research-stopped":
+      return {
+        text: "Scout stopped",
+        detail: p.message,
+        moving: false,
+        tone: "stop",
+      }
+    case "script-stopped":
+      return {
+        text: "Quill stopped",
+        detail: p.message,
+        moving: false,
+        tone: "stop",
+      }
+    default:
+      return {
+        text: "Not started",
+        detail: p.message,
+        moving: false,
+        tone: "stop",
+      }
+  }
 }
 
 interface RowActions {
   decisions: Record<string, PickDecision>
+  progress: Record<string, PickProgress>
   busyKey: string | null
   onApprove: (pick: Pick) => void
   onSkip: (key: string) => void
@@ -43,15 +114,40 @@ function StatusCell({ pick, a }: { pick: Pick; a: RowActions }) {
   const key = pick.candidate.key
   const d = a.decisions[key]
   const busy = a.busyKey === key
-  if (d?.status === "approved")
+  if (d?.status === "approved") {
+    const p = progressText(a.progress[key])
     return (
-      <div className="flex flex-col" data-pick-status="approved">
+      <div
+        className="flex flex-col"
+        data-pick-status="approved"
+        data-pick-stage={a.progress[key]?.stage ?? "starting"}
+      >
         <span className="font-semibold text-status-completed">
-          Approved · {d.ticketNumber} created
+          Approved · {d.ticketNumber}
         </span>
-        <span className="text-muted-foreground">Ready for Scout</span>
+        <span
+          className={
+            p.tone === "stop"
+              ? "flex items-center gap-1 text-status-waiting"
+              : p.tone === "ok"
+                ? "flex items-center gap-1 font-medium text-foreground"
+                : "flex items-center gap-1 text-muted-foreground"
+          }
+          title={p.detail ?? undefined}
+        >
+          {p.moving ? (
+            <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+          ) : null}
+          {p.text}
+        </span>
+        {p.detail ? (
+          <span className="line-clamp-2 block max-w-64 whitespace-normal text-muted-foreground">
+            {p.detail}
+          </span>
+        ) : null}
       </div>
     )
+  }
   if (d?.status === "skipped")
     return (
       <div className="flex items-center gap-2" data-pick-status="skipped">
@@ -198,15 +294,22 @@ export function PicksDialog({
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    void api<PicksView>(PICKS_ENDPOINT).then((r) => {
-      if (cancelled) return
-      if (r.ok) {
-        setView(r.data)
-        setError(null)
-      } else setError(r.error.message)
-    })
+    const load = () =>
+      api<PicksView>(PICKS_ENDPOINT).then((r) => {
+        if (cancelled) return
+        if (r.ok) {
+          setView(r.data)
+          setError(null)
+        } else setError(r.error.message)
+      })
+    void load()
+    // While Scout or Quill works on an approved pick, refresh every 5 s.
+    const timer = setInterval(() => {
+      if (!cancelled) void load()
+    }, 5_000)
     return () => {
       cancelled = true
+      clearInterval(timer)
     }
   }, [open])
 
@@ -241,15 +344,23 @@ export function PicksDialog({
   ) {
     setBusyKey(body.key)
     try {
-      const r = await api<{ decisions: Record<string, PickDecision> }>(
-        DECISIONS_ENDPOINT,
-        { method: "POST", body },
-      )
+      const r = await api<{
+        decisions: Record<string, PickDecision>
+        progress?: Record<string, PickProgress>
+      }>(DECISIONS_ENDPOINT, { method: "POST", body })
       if (!r.ok) {
         onError(r.error.message)
         return false
       }
-      setView((v) => (v ? { ...v, decisions: r.data.decisions } : v))
+      setView((v) =>
+        v
+          ? {
+              ...v,
+              decisions: r.data.decisions,
+              progress: r.data.progress ?? v.progress,
+            }
+          : v,
+      )
       return true
     } finally {
       setBusyKey(null)
@@ -258,6 +369,7 @@ export function PicksDialog({
 
   const actions: RowActions = {
     decisions: view?.decisions ?? {},
+    progress: view?.progress ?? {},
     busyKey,
     onApprove: (pick) => {
       setApproving(pick)

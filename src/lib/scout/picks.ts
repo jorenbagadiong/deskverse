@@ -355,3 +355,14 @@ export function parseCandidates(raw: unknown): ParseResult {
   })
   return problems.length ? { ok: false, problems } : { ok: true, candidates }
 }
+
+/** How far an approved pick's work has got (Ready → Scout → Quill). */
+export type PickProgress =
+  | { stage: "draft"; message: string }
+  | { stage: "research-off"; message: string }
+  | { stage: "needs-reference"; message: string }
+  | { stage: "researching"; runId: string }
+  | { stage: "research-stopped"; runId: string; message: string }
+  | { stage: "writing"; runId: string }
+  | { stage: "script-stopped"; runId: string; message: string }
+  | { stage: "script-ready"; runId: string; scriptId: string }
