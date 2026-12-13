@@ -9,10 +9,14 @@ import { LISTING_TEXT_MAX } from "@/lib/scout/listing-text"
 import {
   NICHE_ANGLE_LABEL,
   PICK_SOURCE_LABEL,
+  SHOP_GROUP_LABEL,
+  SHOP_GROUPS,
+  shopGroup,
   type Pick,
   type PickDecision,
   type PickList,
   type PickProgress,
+  type ShopGroup,
 } from "@/lib/scout/picks"
 import { api } from "@/lib/tickets/client"
 
@@ -289,6 +293,84 @@ function StatusCell({ pick, a }: { pick: Pick; a: RowActions }) {
   )
 }
 
+/** The shops a pick is sold on; "Both" stands out, it can earn twice. */
+function ShopCell({ pick }: { pick: Pick }) {
+  const c = pick.candidate
+  const both = shopGroup(c) === "both"
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      {both ? (
+        <span
+          data-shop-badge="both"
+          className="rounded-full bg-status-completed/15 px-1.5 py-0.5 font-medium text-status-completed ring-1 ring-status-completed/40"
+        >
+          Both shops
+        </span>
+      ) : null}
+      <span>{PICK_SOURCE_LABEL[c.source]}</span>
+      {c.alsoOn.map((o) => {
+        const href = safeHref(o.url)
+        return href ? (
+          <a
+            key={o.source}
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-1 underline"
+          >
+            {PICK_SOURCE_LABEL[o.source]}
+            <ExternalLink aria-hidden="true" className="size-3" />
+          </a>
+        ) : (
+          <span key={o.source}>{PICK_SOURCE_LABEL[o.source]}</span>
+        )
+      })}
+    </div>
+  )
+}
+
+/** The Top picks shop filter: everything, or one group. */
+function ShopFilter({
+  value,
+  onChange,
+  picks,
+}: {
+  value: ShopGroup | "all"
+  onChange: (v: ShopGroup | "all") => void
+  picks: Pick[]
+}) {
+  const count = (g: ShopGroup) =>
+    picks.filter((p) => shopGroup(p.candidate) === g).length
+  const options: { id: ShopGroup | "all"; label: string; n: number }[] = [
+    { id: "all", label: "All", n: picks.length },
+    ...SHOP_GROUPS.map((g) => ({
+      id: g,
+      label: SHOP_GROUP_LABEL[g],
+      n: count(g),
+    })),
+  ]
+  return (
+    <div role="radiogroup" aria-label="Shop" className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={
+            value === o.id
+              ? "rounded-full bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
+              : "rounded-full px-2.5 py-1 text-xs text-muted-foreground ring-1 ring-border hover:bg-muted"
+          }
+        >
+          {o.label} ({o.n})
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function safeHref(url: string | null) {
   if (!url) return null
   try {
@@ -353,7 +435,7 @@ function PickTable({
                   PHP {c.pricePhp.toLocaleString("en-US")}
                 </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
-                  {PICK_SOURCE_LABEL[c.source]}
+                  <ShopCell pick={p} />
                 </td>
                 <td className="px-2 py-1.5">
                   {c.angle ? (
@@ -390,6 +472,7 @@ export function PicksDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const [view, setView] = useState<PicksView | null>(null)
+  const [shop, setShop] = useState<ShopGroup | "all">("all")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -537,6 +620,9 @@ export function PicksDialog({
     (d) => d.status === "approved",
   ).length
   const list = view?.list ?? null
+  const inShop = (p: Pick) => shop === "all" || shopGroup(p.candidate) === shop
+  const shownPicks = list?.picks.filter(inShop) ?? []
+  const shownReserve = list?.reserve.filter(inShop) ?? []
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -633,22 +719,34 @@ export function PicksDialog({
                     {w}
                   </p>
                 ))}
-                {list.picks.length ? (
+                {list.picks.length || list.reserve.length ? (
+                  <ShopFilter
+                    value={shop}
+                    onChange={setShop}
+                    picks={[...list.picks, ...list.reserve]}
+                  />
+                ) : null}
+                {shownPicks.length ? (
                   <PickTable
-                    picks={list.picks}
+                    picks={shownPicks}
                     label="Today's picks"
                     actions={actions}
                   />
+                ) : list.picks.length ? (
+                  <p className="text-xs text-muted-foreground">
+                    None of today&apos;s picks are in this group. Look in the
+                    reserve below, or choose another group.
+                  </p>
                 ) : null}
-                {list.reserve.length ? (
+                {shownReserve.length ? (
                   <details className="text-xs">
                     <summary className="cursor-pointer font-medium">
-                      Reserve ({list.reserve.length}): eligible, not picked
+                      Reserve ({shownReserve.length}): eligible, not picked
                       today
                     </summary>
                     <div className="mt-2">
                       <PickTable
-                        picks={list.reserve}
+                        picks={shownReserve}
                         label="Reserve"
                         actions={actions}
                       />

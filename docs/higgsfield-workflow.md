@@ -110,6 +110,17 @@ leaves the field empty, Approve uses the scan's details.
 When Scout (or Quill) already stopped, the pick shows **Add product
 details**: paste them there and Scout researches again, then Quill.
 
+### Shopee, TikTok Shop or both
+
+TikTok only links products sold on TikTok Shop, and Shopee Video only
+Shopee products, so a product sold on both shops can earn from one video
+twice. The trend scan checks the other shop for each product (same look
+only) and writes what it found to `alsoOn`, for example
+`[{ "source": "tiktok_shop", "url": "https://…" }]`. Top picks shows a
+**Both shops** badge, filters by **Both shops / Shopee only / TikTok Shop
+only**, and adds 10 to the score of a both-shops product, so it ranks
+first (`shopGroup`, `BOTH_SHOPS_BONUS` in `src/lib/scout/picks.ts`).
+
 ## After Approve: the work starts by itself (`src/server/scout/picks-pipeline.ts`)
 
 Approving a pick creates its ticket, then `advanceApprovedPicks` moves it on:
