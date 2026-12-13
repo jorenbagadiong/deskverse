@@ -35,6 +35,7 @@ function candidate(over: Partial<TrendCandidate> = {}): TrendCandidate {
     notes: null,
     alsoOn: [],
     details: null,
+    affiliateUrl: null,
     ...over,
   }
 }
@@ -173,6 +174,14 @@ describe("parsing the trend scan", () => {
         affiliate: { available: true, commissionXtra: true, ratePercent: 12 },
         signals: { sold: 12000 },
         details: " Material: silicone\nDiameter: 11 cm ",
+        affiliateUrl: "https://s.shopee.ph/AbC123",
+      },
+      {
+        name: "Bad link",
+        source: "shopee",
+        pricePhp: 99,
+        angle: null,
+        affiliateUrl: "javascript:alert(1)",
       },
     ])
     expect(ok.ok).toBe(true)
@@ -183,6 +192,8 @@ describe("parsing the trend scan", () => {
       expect(ok.candidates[0].key).toBe("https://shopee.ph/x")
       expect(ok.candidates[0].market).toBe("PH")
       expect(ok.candidates[0].signals.rank).toBeNull()
+      expect(ok.candidates[0].affiliateUrl).toBe("https://s.shopee.ph/AbC123")
+      expect(ok.candidates[1].affiliateUrl).toBeNull()
     }
     const bad = parseCandidates([{ source: "lazada", angle: "beauty" }, 3])
     expect(bad.ok).toBe(false)

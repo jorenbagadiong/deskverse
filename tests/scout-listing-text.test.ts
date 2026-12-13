@@ -18,7 +18,11 @@ import { MIN_ELIGIBLE_FACTS, selectFacts } from "@/server/quill/select"
 import { readScoutConfig } from "@/server/scout/config"
 import { DEFAULT_FETCH_LIMITS, ScoutFetcher } from "@/server/scout/net/fetcher"
 import { testNetwork } from "@/server/scout/net/test-network"
-import { parsePickAction, PickActionError } from "@/server/scout/picks-approve"
+import {
+  isAffiliateDashboardUrl,
+  parsePickAction,
+  PickActionError,
+} from "@/server/scout/picks-approve"
 import { researchProduct, type ResearchDeps } from "@/server/scout/research"
 
 /**
@@ -212,5 +216,21 @@ describe("Scout reads pasted listing details", () => {
     expect(out.kind).toBe("needs_input")
     if (out.kind !== "needs_input") return
     expect(out.message).toMatch(/pasted listing details: The pasted listing/)
+  })
+})
+
+describe("affiliate dashboard pages", () => {
+  it("are not kept as research references", () => {
+    expect(
+      isAffiliateDashboardUrl(
+        "https://affiliate.shopee.ph/offer/product_offer/28887753822",
+      ),
+    ).toBe(true)
+    expect(
+      isAffiliateDashboardUrl(
+        "https://shopee.ph/product/1003952821/28887753822",
+      ),
+    ).toBe(false)
+    expect(isAffiliateDashboardUrl("not a url")).toBe(false)
   })
 })

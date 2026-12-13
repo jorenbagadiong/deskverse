@@ -131,7 +131,9 @@ export async function applyPickAction(
       "That pick isn't in the latest trend scan any more. Reopen Top picks.",
     )
   const reference =
-    candidate.url && /^https:\/\//.test(candidate.url)
+    candidate.url &&
+    /^https:\/\//.test(candidate.url) &&
+    !isAffiliateDashboardUrl(candidate.url)
       ? [{ kind: "listing", url: candidate.url, label: "Product listing" }]
       : []
   const fields = validateProductPatch({
@@ -176,4 +178,17 @@ export async function applyPickAction(
     ticketId: ticket.id,
     ticketNumber: ticket.displayNumber,
   })
+}
+
+/**
+ * Pages in the owner's affiliate dashboard (Shopee Affiliate's offer pages)
+ * need a sign-in and JavaScript, so Scout can never read them: they aren't
+ * kept as a research reference.
+ */
+export function isAffiliateDashboardUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname.toLowerCase() === "affiliate.shopee.ph"
+  } catch {
+    return false
+  }
 }
