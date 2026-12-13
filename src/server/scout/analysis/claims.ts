@@ -1,3 +1,4 @@
+import { PASTED_LISTING_URL } from "@/lib/scout/listing-text"
 import type {
   ClaimStatus,
   EvidenceMethod,
@@ -740,6 +741,7 @@ export function analyse(
 }
 
 export function hostOf(url: string) {
+  if (url === PASTED_LISTING_URL) return "pasted listing details"
   try {
     return new URL(url).hostname
   } catch {

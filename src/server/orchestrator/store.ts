@@ -34,6 +34,7 @@ import type {
   RunMode,
   RunSummary,
 } from "@/lib/orchestrator/types"
+import { listingTextOf } from "@/lib/scout/listing-text"
 import {
   CAMPAIGN_READY,
   CAMPAIGN_WORKER_CAPABILITY,
@@ -559,16 +560,17 @@ export async function planRun(
       const researchable = products.filter(
         (p) =>
           String(p.name ?? "").trim() !== "" &&
-          references.some(
-            (r) =>
-              r.product_id === p.id &&
-              !sameDestination(r.url, String(p.affiliate_url ?? "")),
-          ),
+          (listingTextOf(p.notes) !== "" ||
+            references.some(
+              (r) =>
+                r.product_id === p.id &&
+                !sameDestination(r.url, String(p.affiliate_url ?? "")),
+            )),
       )
       if (researchable.length === 0)
         throw new OrchestratorError(
           "not-ready",
-          "None of the products has a research reference besides its affiliate link. Add a public product page (the manufacturer's is best) to at least one product, mark the ticket Ready, then start research.",
+          "None of the products has a research reference besides its affiliate link. Paste the product details from the shop listing, or add a public product page (the manufacturer's is best), then start research.",
         )
     }
 

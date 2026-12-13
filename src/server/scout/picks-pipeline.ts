@@ -28,6 +28,11 @@ import { changeStatus, TicketError } from "@/server/tickets/repository"
  *
  * Every step is idempotent: request ids are derived from the ticket (and
  * the report), so calling it twice never starts a second run.
+ *
+ * When Scout or Quill stopped and the owner then changed the product (for
+ * example pasted the listing details in the office), the ticket's version
+ * moved past the stopped run's, so the research starts again from the new
+ * product data (once per ticket version).
  */
 
 const ACTIVE = ["queued", "running", "pausing", "paused", "cancelling"]
@@ -45,8 +50,8 @@ export interface AdvanceOptions {
 
 async function latestRun(pool: pg.Pool, ticketId: string, workflow: string) {
   return (
-    await pool.query<{ id: string; status: string }>(
-      "SELECT id, status FROM campaign_runs WHERE ticket_id = $1 AND workflow = $2 ORDER BY created_at DESC LIMIT 1",
+    await pool.query<{ id: string; status: string; ticket_version: number }>(
+      "SELECT id, status, ticket_version FROM campaign_runs WHERE ticket_id = $1 AND workflow = $2 ORDER BY created_at DESC LIMIT 1",
       [ticketId, workflow],
     )
   ).rows[0]
@@ -81,9 +86,23 @@ export async function advancePick(
   if (ticket.status === "archived")
     return { stage: "draft", message: "This pick's ticket was archived." }
 
-  // 1. Quill already started: report on it.
+  // 1. Quill already started: report on it (unless it stopped and the
+  // product changed since, which starts over at Scout).
   const quill = await latestRun(pool, ticketId, QUILL_WORKFLOW.id)
-  if (quill) {
+  const quillStale =
+    quill !== undefined &&
+    !ACTIVE.includes(quill.status) &&
+    quill.ticket_version < ticket.version &&
+    !(
+      DONE.includes(quill.status) &&
+      (
+        await pool.query(
+          "SELECT 1 FROM quill_scripts WHERE run_id = $1 LIMIT 1",
+          [quill.id],
+        )
+      ).rowCount
+    )
+  if (quill && !quillStale) {
     if (ACTIVE.includes(quill.status))
       return { stage: "writing", runId: quill.id }
     const script = (
@@ -149,8 +168,16 @@ export async function advancePick(
     }
   }
 
-  // 3. Scout's research.
-  const research = await latestRun(pool, ticketId, RESEARCH_WORKFLOW.id)
+  // 3. Scout's research (again, if the product changed after it ran).
+  const latestResearch = await latestRun(pool, ticketId, RESEARCH_WORKFLOW.id)
+  // (Only reached without a usable Quill run, so a finished research run
+  // from an older version is one that led nowhere.)
+  const research =
+    latestResearch &&
+    !ACTIVE.includes(latestResearch.status) &&
+    latestResearch.ticket_version < version
+      ? undefined
+      : latestResearch
   if (!research) {
     if (!options.researchAvailable)
       return {
@@ -162,7 +189,10 @@ export async function advancePick(
       const { runId } = await planRun(pool, {
         ticketId,
         ticketVersion: version,
-        requestId: rid("pickr", ticketId),
+        // The first run keeps its original id; a re-run is once per version.
+        requestId: latestResearch
+          ? rid("pickr", ticketId, String(version))
+          : rid("pickr", ticketId),
         mode: "production",
         workflow: RESEARCH_WORKFLOW.id,
         productionAvailable: false,

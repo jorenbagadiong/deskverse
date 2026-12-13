@@ -92,7 +92,13 @@ reads its sources one at a time.
 
 ## 3. Sources: what Scout reads
 
-Only the **reference URLs on the product** (DV-004B "References"), in this
+The **product details pasted from the shop listing**, if any (Higgsfield
+workflow, for shops that need JavaScript such as Shopee and TikTok Shop;
+see [higgsfield-workflow.md](higgsfield-workflow.md)): read first as a
+plain-text Listing source ("Pasted from the shop listing", trust Seller
+listing). The owner says it's this product, so it isn't name-matched; it
+is never fetched, and text under 20 characters isn't used. Then only the
+**reference URLs on the product** (DV-004B "References"), in this
 order: Manufacturer, Listing, Review, Other, Demo video; at most
 `DESKVERSE_SCOUT_MAX_SOURCES`. A reference that points at the affiliate
 link (same host and path) is skipped and recorded as "Affiliate link (not

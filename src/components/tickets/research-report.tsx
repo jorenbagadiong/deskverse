@@ -10,6 +10,10 @@ import {
 
 import { FormMessage, formatDate } from "@/components/tickets/fields"
 import {
+  PASTED_LISTING_LABEL,
+  PASTED_LISTING_URL,
+} from "@/lib/scout/listing-text"
+import {
   CLAIM_STATUS_LABEL,
   reportEndpoint,
   SOURCE_OUTCOME_LABEL,
@@ -63,6 +67,7 @@ function safeHref(url: string | null) {
 }
 
 const hostOf = (url: string) => {
+  if (url === PASTED_LISTING_URL) return PASTED_LISTING_LABEL
   try {
     return new URL(url).hostname
   } catch {

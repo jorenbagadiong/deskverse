@@ -95,7 +95,12 @@ describe("pick decisions", () => {
     )
     expect(
       parsePickAction({ action: "approve", key, affiliateUrl: " https://x " }),
-    ).toEqual({ action: "approve", key, affiliateUrl: "https://x" })
+    ).toEqual({
+      action: "approve",
+      key,
+      affiliateUrl: "https://x",
+      listingText: "",
+    })
     await expect(
       applyPickAction(db, root, {
         action: "approve",

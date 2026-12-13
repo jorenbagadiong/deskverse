@@ -80,6 +80,28 @@ returns the same ticket. Skip can be undone. Decisions are kept in
 (`/tickets` still works). Starting Scout's research from the approval is
 the next step.
 
+### Product details for Shopee and TikTok Shop picks
+
+Scout can't read Shopee or TikTok Shop product pages: they only show the
+product with JavaScript, behind bot checks, and Scout never runs
+JavaScript or searches the web. (A Shopee pick's link is the Shopee
+Affiliate offer page, which is JavaScript-only too.) So Approve also asks
+for the **product details from the shop page**: open the product in the
+app or website, copy the title, the Specifications and the Description,
+and paste them. Lines like `Capacity: 300ml` become facts (copied
+specification rows `Label<TAB>value` and bulleted lines are tidied into
+that form); Quill needs at least 2.
+
+The text is kept in the product's notes after the line `--- Product
+details pasted from the shop listing ---` (at most 4,000 characters), so it
+is frozen in the run snapshot like the rest of the product and needs no
+new column. Scout reads it first, as a plain-text **seller listing** source
+("Pasted from the shop listing"), then still tries the reference links.
+See `src/lib/scout/listing-text.ts`.
+
+When Scout (or Quill) already stopped, the pick shows **Add product
+details**: paste them there and Scout researches again, then Quill.
+
 ## After Approve: the work starts by itself (`src/server/scout/picks-pipeline.ts`)
 
 Approving a pick creates its ticket, then `advanceApprovedPicks` moves it on:
@@ -95,7 +117,10 @@ Approving a pick creates its ticket, then `advanceApprovedPicks` moves it on:
 It runs on the worker's loop (every 5 s, `yarn worker:start`) and when the
 Top picks window loads (it refreshes every 5 s while open). Request ids
 come from the ticket and report, so it never starts a run twice. Stopped
-runs are shown with their reason; retry them from the ticket.
+runs are shown with their reason. When the product changes after Scout or
+Quill stopped (for example **Add product details**), the ticket's version
+moves past the stopped run's and the research starts again, once per
+version; nothing restarts while the product is unchanged.
 
 ## Quill's Latest script window
 
