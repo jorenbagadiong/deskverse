@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Dialog } from "radix-ui"
 import {
   CircleCheck,
+  Link2,
   LoaderCircle,
   TriangleAlert,
   Upload,
@@ -72,6 +73,24 @@ function VideoUpload({
   const input = useRef<HTMLInputElement>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [link, setLink] = useState("")
+  const [importing, setImporting] = useState(false)
+
+  /** Adds the video from its Higgsfield link: no download/upload by hand. */
+  async function importLink() {
+    setError(null)
+    setImporting(true)
+    const r = await api(
+      `${productEndpoint(ticketId, productId)}/assets/import`,
+      { method: "POST", body: { url: link } },
+    )
+    setImporting(false)
+    if (r.ok) {
+      setLink("")
+      onUploaded()
+    } else setError(r.error.message)
+  }
+  const busy = progress !== null || importing
 
   async function send(file: File) {
     setError(null)
@@ -113,7 +132,7 @@ function VideoUpload({
         <Button
           size="xs"
           variant={video ? "outline" : "default"}
-          disabled={progress !== null}
+          disabled={busy}
           onClick={() => input.current?.click()}
         >
           {progress !== null ? (
@@ -128,6 +147,35 @@ function VideoUpload({
               : "Upload MP4"}
         </Button>
       </div>
+      <form
+        className="flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!busy) void importLink()
+        }}
+      >
+        <input
+          type="url"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          placeholder="…or paste the Higgsfield video link"
+          aria-label="Higgsfield video link"
+          className="min-w-0 flex-1 rounded-md bg-surface-sunken px-2 py-1 text-xs ring-1 ring-border"
+        />
+        <Button
+          type="submit"
+          size="xs"
+          variant="outline"
+          disabled={busy || link.trim() === ""}
+        >
+          {importing ? (
+            <LoaderCircle className="animate-spin" aria-hidden="true" />
+          ) : (
+            <Link2 aria-hidden="true" />
+          )}
+          {importing ? "Adding…" : "Add from link"}
+        </Button>
+      </form>
       {error ? (
         <p role="alert" className="text-xs text-status-failed">
           {error}
@@ -149,8 +197,8 @@ function VideoUpload({
           {video.problems.length === 0 ? (
             <p className="flex items-center gap-1 text-xs text-status-completed">
               <CircleCheck className="size-3.5" aria-hidden="true" />
-              Vertical 9:16 and the right length. Ready for Pixel&apos;s
-              subtitles and labels.
+              Vertical 9:16 and the right length. Pixel adds the subtitles and
+              labels now.
             </p>
           ) : (
             <ul className="flex flex-col gap-1 text-xs text-status-waiting">
@@ -169,8 +217,8 @@ function VideoUpload({
       ) : (
         <p className="text-xs text-muted-foreground">
           Make the clips from the shot list, join them into one vertical MP4
-          without text, and upload it here. Pixel adds the subtitles, #ad and
-          the AI label next.
+          without text, and upload it or paste its Higgsfield link here. Pixel
+          adds the subtitles, #ad and the AI label by itself.
         </p>
       )}
     </section>

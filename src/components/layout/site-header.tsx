@@ -3,22 +3,13 @@ import Link from "next/link"
 import { Logo } from "@/components/brand/logo"
 import { ThemeSwitcher } from "@/components/theme/theme-switcher"
 import { brand } from "@/config/brand"
-import { cn } from "@/lib/utils"
 
-const nav = [
-  // Hidden on narrow screens, so the menu and theme
-  // switcher fit: the logo is also a home link, and the design-system
-  // showcase is the least needed page on a phone.
-  { href: "/", label: "Overview", className: "max-[549px]:hidden" },
-  // Tickets are made from Scout → Top picks in the office (Approve), so
-  // the Tickets page isn't in the menu; /tickets still works.
-  { href: "/approvals", label: "Approvals" },
-  { href: "/schedule", label: "Schedule" },
-  { href: "/relay", label: "Relay" },
-  { href: "/office", label: "Office" },
-  { href: "/studio/pixel", label: "Studio" },
-  { href: "/brand", label: "Brand", className: "max-[549px]:hidden" },
-]
+// The office is where the daily work happens (Scout's picks, Quill's
+// script, the video, Pixel, Vera and the posting packages), so it is the
+// only menu item; the logo is the home link. The older pages (Tickets,
+// Approvals, Schedule, Relay, Studio, Brand) still work at their address
+// but aren't in the menu.
+const nav = [{ href: "/office", label: "Office" }]
 
 export function SiteHeader() {
   return (
@@ -41,10 +32,7 @@ export function SiteHeader() {
             <Link
               key={item.href}
               href={item.href}
-              className={cn(
-                "rounded-md px-1.5 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:px-2",
-                "className" in item && item.className,
-              )}
+              className="rounded-md px-1.5 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:px-2"
             >
               {item.label}
             </Link>
