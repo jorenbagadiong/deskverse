@@ -109,6 +109,13 @@ export interface TrendCandidate {
    * the trend scan made one. Approve fills it in for the owner.
    */
   affiliateUrl: string | null
+  /**
+   * The product's offer page in Shopee Affiliate
+   * (https://affiliate.shopee.ph/offer/product_offer/<itemId>), where the
+   * owner can see the offer details and ask the seller for a sample. Only a
+   * link for the owner to open: Scout never reads it.
+   */
+  offerUrl: string | null
 }
 
 /** Longest `details` kept from a trend scan (tidied to LISTING_TEXT_MAX later). */
@@ -360,6 +367,25 @@ function httpsUrl(v: unknown): string | null {
   return url && /^https:\/\/\S+$/.test(url) ? url : null
 }
 
+/**
+ * `offerUrl`: the Shopee Affiliate offer page. Kept only when it is on
+ * affiliate.shopee.ph; when missing, a Shopee pick's own link gives it (when
+ * it is that offer page itself, or shopee.ph/product/<shopId>/<itemId>).
+ */
+function offerUrl(v: unknown, source: PickSource, url: string | null) {
+  for (const given of [httpsUrl(v), source === "shopee" ? url : null]) {
+    if (!given) continue
+    try {
+      if (new URL(given).hostname === "affiliate.shopee.ph") return given
+    } catch {
+      // not a URL: try the next one
+    }
+  }
+  if (source !== "shopee" || !url) return null
+  const m = /^https:\/\/shopee\.ph\/product\/\d+\/(\d+)(?:[/?#]|$)/.exec(url)
+  return m ? `https://affiliate.shopee.ph/offer/product_offer/${m[1]}` : null
+}
+
 function parseAlsoOn(v: unknown, own: PickSource) {
   if (!Array.isArray(v)) return []
   const out: { source: PickSource; url: string | null }[] = []
@@ -438,6 +464,7 @@ export function parseCandidates(raw: unknown): ParseResult {
       alsoOn: parseAlsoOn(o.alsoOn, source as PickSource),
       details: str(o.details, PICK_DETAILS_MAX),
       affiliateUrl: httpsUrl(o.affiliateUrl),
+      offerUrl: offerUrl(o.offerUrl, source as PickSource, url),
     })
   })
   return problems.length ? { ok: false, problems } : { ok: true, candidates }
