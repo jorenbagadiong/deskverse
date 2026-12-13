@@ -27,6 +27,22 @@ export const PICK_SOURCE_LABEL: Record<PickSource, string> = {
   tiktok_shop: "TikTok Shop",
 }
 
+/**
+ * Which shops a product can earn on, for the Top picks filter: both shops
+ * (one video earns on TikTok and Shopee Video), or only one of them.
+ */
+export const SHOP_GROUPS = ["both", "shopee", "tiktok_shop"] as const
+export type ShopGroup = (typeof SHOP_GROUPS)[number]
+
+export const SHOP_GROUP_LABEL: Record<ShopGroup, string> = {
+  both: "Both shops",
+  shopee: "Shopee only",
+  tiktok_shop: "TikTok Shop only",
+}
+
+/** Score bonus for a product sold on both shops (it can earn twice). */
+export const BOTH_SHOPS_BONUS = 10
+
 export const NICHE_ANGLES = [
   "kitchen_hacks",
   "small_space_storage",
@@ -76,6 +92,12 @@ export interface TrendCandidate {
   }
   notes: string | null
   /**
+   * The same product (same look) sold on the other shop, as the trend scan
+   * found it: its link there, when known. Empty when it wasn't found or
+   * wasn't checked.
+   */
+  alsoOn: { source: PickSource; url: string | null }[]
+  /**
    * The listing's own text (title, specifications, description) as the
    * trend scan read it from the shop's product page, for Scout (see
    * lib/scout/listing-text.ts). Approve fills it in for the owner.
@@ -85,6 +107,18 @@ export interface TrendCandidate {
 
 /** Longest `details` kept from a trend scan (tidied to LISTING_TEXT_MAX later). */
 export const PICK_DETAILS_MAX = 8_000
+
+/** Every shop the product is sold on: its own first, then the others. */
+export function pickShops(c: TrendCandidate): PickSource[] {
+  const shops: PickSource[] = [c.source]
+  for (const o of c.alsoOn) if (!shops.includes(o.source)) shops.push(o.source)
+  return shops
+}
+
+/** The Top picks group: both shops, or the only shop it is sold on. */
+export function shopGroup(c: TrendCandidate): ShopGroup {
+  return pickShops(c).length > 1 ? "both" : c.source
+}
 
 export interface PickSettings {
   weekdayCount: number
@@ -198,9 +232,10 @@ export function screenCandidate(
 }
 
 /**
- * A simple, explainable score (0–100): sales volume (log scale, up to 50),
- * top-seller rank (up to 25) and commission rate (up to 25). Unknown
- * signals score 0, so a well-documented product ranks above a vague one.
+ * A simple, explainable score: sales volume (log scale, up to 50),
+ * top-seller rank (up to 25) and commission rate (up to 25), plus
+ * BOTH_SHOPS_BONUS when it is sold on both shops. Unknown signals score 0,
+ * so a well-documented product ranks above a vague one.
  */
 export function scoreCandidate(c: TrendCandidate) {
   const sold = c.signals.sold ?? 0
@@ -209,7 +244,8 @@ export function scoreCandidate(c: TrendCandidate) {
   const rankScore = rank && rank > 0 ? Math.max(0, 25 - (rank - 1)) : 0
   const rate = c.affiliate.ratePercent ?? 0
   const rateScore = Math.min(Math.max(rate, 0) / 20, 1) * 25
-  return Math.round((soldScore + rankScore + rateScore) * 10) / 10
+  const bothScore = shopGroup(c) === "both" ? BOTH_SHOPS_BONUS : 0
+  return Math.round((soldScore + rankScore + rateScore + bothScore) * 10) / 10
 }
 
 function reasonsFor(c: TrendCandidate) {
@@ -221,6 +257,9 @@ function reasonsFor(c: TrendCandidate) {
   if (c.affiliate.ratePercent !== null)
     why.push(`${c.affiliate.ratePercent}% commission`)
   if (c.source === "shopee") why.push("Commission Xtra on")
+  for (const o of c.alsoOn)
+    if (o.source !== c.source)
+      why.push(`Also on ${PICK_SOURCE_LABEL[o.source]}`)
   return why
 }
 
@@ -304,6 +343,30 @@ const str = (v: unknown, max: number) =>
   typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null
 
 /**
+ * `alsoOn`: the other shops selling the same product, as
+ * `[{ "source": "tiktok_shop", "url": "https://…" }]` (a bare
+ * `"tiktok_shop"` also works). Unknown shops, the product's own shop and
+ * repeats are dropped; a missing or odd field means "not found".
+ */
+function parseAlsoOn(v: unknown, own: PickSource) {
+  if (!Array.isArray(v)) return []
+  const out: { source: PickSource; url: string | null }[] = []
+  for (const item of v.slice(0, 5)) {
+    const o =
+      typeof item === "string"
+        ? { source: item }
+        : item && typeof item === "object"
+          ? (item as Record<string, unknown>)
+          : null
+    if (!o || !(PICK_SOURCES as readonly unknown[]).includes(o.source)) continue
+    const source = o.source as PickSource
+    if (source === own || out.some((x) => x.source === source)) continue
+    out.push({ source, url: str(o.url, 2_000) })
+  }
+  return out
+}
+
+/**
  * Reads the trend scan's JSON (an array of products). Unknown fields are
  * ignored; a product with a missing name, source or price is reported,
  * not guessed.
@@ -360,6 +423,7 @@ export function parseCandidates(raw: unknown): ParseResult {
       },
       signals: { sold: num(sig.sold), rank: num(sig.rank) },
       notes: str(o.notes, 500),
+      alsoOn: parseAlsoOn(o.alsoOn, source as PickSource),
       details: str(o.details, PICK_DETAILS_MAX),
     })
   })

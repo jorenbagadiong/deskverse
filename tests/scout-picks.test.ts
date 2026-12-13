@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  BOTH_SHOPS_BONUS,
   DEFAULT_PICK_SETTINGS,
   parseCandidates,
   pickCountFor,
+  pickShops,
   rankPicks,
   scoreCandidate,
   screenCandidate,
+  shopGroup,
   type TrendCandidate,
 } from "@/lib/scout/picks"
 import { readPickSettings } from "@/server/scout/picks-config"
@@ -30,6 +33,7 @@ function candidate(over: Partial<TrendCandidate> = {}): TrendCandidate {
     affiliate: { available: true, commissionXtra: false, ratePercent: 10 },
     signals: { sold: 1000, rank: null },
     notes: null,
+    alsoOn: [],
     details: null,
     ...over,
   }
@@ -184,5 +188,54 @@ describe("parsing the trend scan", () => {
     expect(bad.ok).toBe(false)
     if (!bad.ok) expect(bad.problems.length).toBeGreaterThanOrEqual(4)
     expect(parseCandidates({}).ok).toBe(false)
+  })
+})
+
+describe("shops (Shopee, TikTok Shop or both)", () => {
+  it("groups a product by the shops it is sold on", () => {
+    expect(shopGroup(candidate())).toBe("tiktok_shop")
+    expect(shopGroup(candidate({ source: "shopee" }))).toBe("shopee")
+    const both = candidate({
+      source: "shopee",
+      alsoOn: [{ source: "tiktok_shop", url: null }],
+    })
+    expect(shopGroup(both)).toBe("both")
+    expect(pickShops(both)).toEqual(["shopee", "tiktok_shop"])
+  })
+
+  it("ranks a product sold on both shops higher and says why", () => {
+    const one = candidate({ name: "One shop" })
+    const two = candidate({
+      name: "Two shops",
+      alsoOn: [{ source: "shopee", url: null }],
+    })
+    expect(scoreCandidate(two)).toBe(scoreCandidate(one) + BOTH_SHOPS_BONUS)
+    const list = rankPicks([one, two], S, new Date("2026-12-14T04:00:00Z"))
+    expect(list.picks[0].candidate.name).toBe("Two shops")
+    expect(list.picks[0].why).toContain("Also on Shopee")
+  })
+
+  it("reads alsoOn from the scan and drops odd entries", () => {
+    const r = parseCandidates([
+      {
+        name: "Sink rack",
+        source: "shopee",
+        pricePhp: 299,
+        alsoOn: [
+          "tiktok_shop",
+          { source: "tiktok_shop", url: "https://x" },
+          "shopee",
+          "lazada",
+          { url: "https://y" },
+        ],
+      },
+      { name: "Plain", source: "tiktok_shop", pricePhp: 199 },
+    ])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.candidates[0].alsoOn).toEqual([
+      { source: "tiktok_shop", url: null },
+    ])
+    expect(r.candidates[1].alsoOn).toEqual([])
   })
 })
