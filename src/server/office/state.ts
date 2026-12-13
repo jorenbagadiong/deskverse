@@ -86,7 +86,8 @@ const iso = (value: Date | string | null) =>
 
 /**
  * The most relevant task per stage: running first, then the ones that need
- * the owner (needs_input, blocked), then the most recently updated. One
+ * the owner (needs_input, blocked, unless a newer run on the same ticket
+ * replaced them), then the most recently updated. One
  * DISTINCT ON pass over the four pipeline stages, plus cheap counts of the
  * same stage's tasks in that run (worker_tasks_run_idx).
  */
@@ -97,6 +98,11 @@ async function stageTasks(db: Queryable): Promise<LiveTaskRow[]> {
          t.failure_message, t.attempts, t.max_attempts, t.updated_at, t.finished_at, t.created_at
        FROM worker_tasks t
        WHERE t.stage = ANY($1::text[])
+         -- A question the owner already answered by starting over (a newer
+         -- run with a task for the same ticket and stage) no longer needs them.
+         AND NOT (t.status IN ('needs_input', 'blocked') AND EXISTS (
+           SELECT 1 FROM worker_tasks n WHERE n.ticket_id = t.ticket_id AND n.stage = t.stage
+             AND n.run_id <> t.run_id AND n.created_at > t.created_at))
        ORDER BY t.stage,
          CASE t.status WHEN 'running' THEN 0 WHEN 'needs_input' THEN 1 WHEN 'blocked' THEN 1 ELSE 2 END,
          t.updated_at DESC, t.id DESC
