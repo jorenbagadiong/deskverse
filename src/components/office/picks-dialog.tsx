@@ -561,7 +561,7 @@ export function PicksDialog({
     busyKey,
     onApprove: (pick) => {
       setApproving(pick)
-      setLink("")
+      setLink(pick.candidate.affiliateUrl ?? "")
       setDetails(pick.candidate.details ?? "")
       setFormError(null)
     },

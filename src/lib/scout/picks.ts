@@ -103,6 +103,12 @@ export interface TrendCandidate {
    * lib/scout/listing-text.ts). Approve fills it in for the owner.
    */
   details: string | null
+  /**
+   * The owner's own affiliate link for this product (for example a
+   * https://s.shopee.ph/… short link from Shopee Affiliate's Get Link), when
+   * the trend scan made one. Approve fills it in for the owner.
+   */
+  affiliateUrl: string | null
 }
 
 /** Longest `details` kept from a trend scan (tidied to LISTING_TEXT_MAX later). */
@@ -348,6 +354,12 @@ const str = (v: unknown, max: number) =>
  * `"tiktok_shop"` also works). Unknown shops, the product's own shop and
  * repeats are dropped; a missing or odd field means "not found".
  */
+/** An https:// address without spaces, else null. */
+function httpsUrl(v: unknown): string | null {
+  const url = str(v, 2_000)
+  return url && /^https:\/\/\S+$/.test(url) ? url : null
+}
+
 function parseAlsoOn(v: unknown, own: PickSource) {
   if (!Array.isArray(v)) return []
   const out: { source: PickSource; url: string | null }[] = []
@@ -425,6 +437,7 @@ export function parseCandidates(raw: unknown): ParseResult {
       notes: str(o.notes, 500),
       alsoOn: parseAlsoOn(o.alsoOn, source as PickSource),
       details: str(o.details, PICK_DETAILS_MAX),
+      affiliateUrl: httpsUrl(o.affiliateUrl),
     })
   })
   return problems.length ? { ok: false, problems } : { ok: true, candidates }
