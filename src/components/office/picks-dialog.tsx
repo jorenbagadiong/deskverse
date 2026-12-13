@@ -5,6 +5,7 @@ import { Dialog } from "radix-ui"
 import { Check, ExternalLink, LoaderCircle, Upload, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { LISTING_TEXT_MAX } from "@/lib/scout/listing-text"
 import {
   NICHE_ANGLE_LABEL,
   PICK_SOURCE_LABEL,
@@ -20,6 +21,11 @@ import { api } from "@/lib/tickets/client"
  * the owner never leaves the office to check them. Reads GET
  * /api/scout/picks; "Load trend scan" sends a trend-scan JSON file to PUT.
  * All text is rendered as plain (escaped) text.
+ *
+ * Shopee and TikTok Shop only show a product with JavaScript, which Scout
+ * never runs, so Approve also asks for the product details copied from the
+ * shop page; Scout reads those instead. "Add product details" does the
+ * same for a pick whose research already stopped, and Scout starts again.
  */
 
 export const PICKS_ENDPOINT = "/api/scout/picks"
@@ -31,6 +37,48 @@ interface PicksView {
   list: PickList | null
   decisions: Record<string, PickDecision>
   progress?: Record<string, PickProgress>
+}
+
+/** Stages where pasting (better) product details lets the work go on. */
+const DETAILS_STAGES = new Set<PickProgress["stage"]>([
+  "needs-reference",
+  "research-stopped",
+  "script-stopped",
+])
+
+const textareaClass =
+  "min-h-32 rounded-lg bg-surface-sunken px-3 py-2 text-sm font-normal ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+
+function DetailsField({
+  value,
+  onChange,
+  autoFocus = false,
+}: {
+  value: string
+  onChange: (value: string) => void
+  autoFocus?: boolean
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-sm font-medium">
+      Product details from the shop page
+      <textarea
+        autoFocus={autoFocus}
+        value={value}
+        maxLength={LISTING_TEXT_MAX * 2}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={
+          "Portable Electric Garlic Chopper 300ml\nCapacity: 300ml\nMaterial: food-grade plastic\nCharging: USB…"
+        }
+        className={textareaClass}
+      />
+      <span className="text-xs font-normal text-muted-foreground">
+        Open the product in the Shopee or TikTok Shop app or website, then copy
+        the title, the Specifications and the Description, and paste them here.
+        Scout can&apos;t open those shop pages itself. Lines like “Capacity:
+        300ml” become facts Quill can use (it needs at least 2).
+      </span>
+    </label>
+  )
 }
 
 /** What the owner reads for each stage, and whether it is still moving. */
@@ -146,6 +194,7 @@ interface RowActions {
   onApprove: (pick: Pick) => void
   onSkip: (key: string) => void
   onUndo: (key: string) => void
+  onDetails: (pick: Pick) => void
 }
 
 function StatusCell({ pick, a }: { pick: Pick; a: RowActions }) {
@@ -182,6 +231,18 @@ function StatusCell({ pick, a }: { pick: Pick; a: RowActions }) {
           <span className="line-clamp-2 block max-w-64 whitespace-normal text-muted-foreground">
             {p.detail}
           </span>
+        ) : null}
+        {a.progress[key] && DETAILS_STAGES.has(a.progress[key].stage) ? (
+          <Button
+            size="xs"
+            variant="outline"
+            className="mt-1 self-start"
+            disabled={busy}
+            onClick={() => a.onDetails(pick)}
+            aria-label={`Add product details for ${pick.candidate.name}`}
+          >
+            Add product details
+          </Button>
         ) : null}
       </div>
     )
@@ -374,6 +435,8 @@ export function PicksDialog({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [approving, setApproving] = useState<Pick | null>(null)
   const [link, setLink] = useState("")
+  const [details, setDetails] = useState("")
+  const [detailsFor, setDetailsFor] = useState<Pick | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
   async function decide(
@@ -412,10 +475,33 @@ export function PicksDialog({
     onApprove: (pick) => {
       setApproving(pick)
       setLink("")
+      setDetails("")
       setFormError(null)
     },
     onSkip: (key) => void decide({ action: "skip", key }, setError),
     onUndo: (key) => void decide({ action: "undo", key }, setError),
+    onDetails: (pick) => {
+      setDetailsFor(pick)
+      setDetails("")
+      setFormError(null)
+    },
+  }
+
+  async function confirmDetails() {
+    if (!detailsFor) return
+    if (!details.trim()) {
+      setFormError("Paste the product details from the shop page first.")
+      return
+    }
+    const ok = await decide(
+      {
+        action: "details",
+        key: detailsFor.candidate.key,
+        listingText: details,
+      },
+      setFormError,
+    )
+    if (ok) setDetailsFor(null)
   }
 
   async function confirmApprove() {
@@ -425,8 +511,19 @@ export function PicksDialog({
       setFormError("Paste the full affiliate link, starting with https://")
       return
     }
+    if (!details.trim()) {
+      setFormError(
+        "Paste the product details from the shop page: Scout can't open Shopee or TikTok Shop pages itself.",
+      )
+      return
+    }
     const ok = await decide(
-      { action: "approve", key: approving.candidate.key, affiliateUrl: url },
+      {
+        action: "approve",
+        key: approving.candidate.key,
+        affiliateUrl: url,
+        listingText: details,
+      },
       setFormError,
     )
     if (ok) setApproving(null)
@@ -613,9 +710,11 @@ export function PicksDialog({
                     your password.
                   </span>
                 </label>
+                <DetailsField value={details} onChange={setDetails} />
                 <p className="rounded-lg bg-surface-sunken p-2 text-xs text-muted-foreground">
                   Deskverse creates the affiliate ticket for you (name, price,
-                  shop, product link and your affiliate link).
+                  shop, product link, your affiliate link and the product
+                  details).
                 </p>
                 {formError ? (
                   <p role="alert" className="text-sm text-destructive">
@@ -635,6 +734,51 @@ export function PicksDialog({
                     disabled={busyKey === approving.candidate.key}
                   >
                     Create ticket
+                  </Button>
+                </div>
+              </form>
+            </div>
+          ) : null}
+          {detailsFor ? (
+            <div
+              className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-black/50 p-4"
+              data-testid="pick-details"
+            >
+              <form
+                className="flex w-full max-w-md flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-border"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void confirmDetails()
+                }}
+              >
+                <div>
+                  <h3 className="font-semibold">
+                    Product details for “{detailsFor.candidate.name}”
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Scout reads these instead of the shop page, then starts its
+                    research again. Pasting again replaces the old details.
+                  </p>
+                </div>
+                <DetailsField value={details} onChange={setDetails} autoFocus />
+                {formError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {formError}
+                  </p>
+                ) : null}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setDetailsFor(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={busyKey === detailsFor.candidate.key}
+                  >
+                    Save and research again
                   </Button>
                 </div>
               </form>

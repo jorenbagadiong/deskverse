@@ -243,4 +243,80 @@ describe("approving a top pick starts the work", () => {
       ).rows[0].n,
     ).toBe(2)
   }, 120_000)
+
+  it("researches again from details pasted after Scout stopped on an unreadable shop page", async () => {
+    const lamp = FIXTURE_PRODUCTS.lamp
+    // The pick's only page needs JavaScript (like Shopee's).
+    const view = await saveTrendScan(root, [
+      product(lamp.name, "https://js.example/lamp-l5"),
+    ])
+    const key = view.list!.picks.find((p) => p.candidate.name === lamp.name)!
+      .candidate.key
+    const on = { researchAvailable: true }
+    await applyPickAction(db, root, {
+      action: "approve",
+      key,
+      affiliateUrl: lamp.affiliateUrl,
+    })
+    const decision = (await loadDecisions(root))[key]
+    if (decision?.status !== "approved") throw new Error("not approved")
+    const worker = new Worker({
+      pool,
+      registry: createRegistry({
+        verification: false,
+        production: [
+          createScoutHandler({
+            config: readScoutConfig({
+              DESKVERSE_SCOUT_RETRIEVAL: "on",
+              DESKVERSE_SCOUT_HOST_INTERVAL_MS: "0",
+            }),
+            network: testNetwork({ port: sites.port }),
+          }),
+          createQuillHandler({ pool, config: readQuillConfig({}) }),
+        ],
+      }),
+      leaseMs: 3_000,
+      pollMs: 50,
+      tickMs: 500,
+      log: () => {},
+      onTick: async () => {
+        await advanceApprovedPicks(db, pool, root, on)
+      },
+    }).start()
+    try {
+      const stopped = await until(async () => {
+        const p = (await advanceApprovedPicks(db, pool, root, on))[key]
+        return p.stage === "research-stopped" ? p : null
+      })
+      if (stopped.stage === "research-stopped")
+        expect(stopped.message).toMatch(/JavaScript/)
+      // Nothing restarts by itself while the product is unchanged.
+      await advanceApprovedPicks(db, pool, root, on)
+      const count = async () =>
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM campaign_runs WHERE ticket_id = $1",
+            [decision.ticketId],
+          )
+        ).rows[0].n
+      expect(await count()).toBe(1)
+
+      // The owner pastes the listing's details in the office.
+      await applyPickAction(db, root, {
+        action: "details",
+        key,
+        listingText:
+          "Lumen Desk Lamp L5\nBrightness: 800 lumens\nColour temperature\t3000-6500K\nPower: 10 W",
+      })
+      const ready = await until(async () => {
+        const p = (await advanceApprovedPicks(db, pool, root, on))[key]
+        if (p.stage === "script-stopped") throw new Error(p.message)
+        return p.stage === "script-ready" ? p : null
+      })
+      expect(ready.stage).toBe("script-ready")
+      expect(await count()).toBe(3)
+    } finally {
+      await worker.stop()
+    }
+  }, 120_000)
 })

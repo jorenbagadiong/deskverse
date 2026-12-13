@@ -16,11 +16,13 @@ import {
 } from "@/server/tickets/http"
 
 /**
- * POST /api/scout/picks/decisions { action: "approve", key, affiliateUrl }
- * | { action: "skip" | "undo", key } → { decisions }. Approving creates an
- * Affiliate Ticket for the pick (once), marks it Ready and starts Scout's
- * research; Quill follows when Scout is done. Returns { decisions,
- * progress }. Local only.
+ * POST /api/scout/picks/decisions { action: "approve", key, affiliateUrl,
+ * listingText? } | { action: "details", key, listingText } | { action:
+ * "skip" | "undo", key } → { decisions }. Approving creates an Affiliate
+ * Ticket for the pick (once), marks it Ready and starts Scout's research;
+ * Quill follows when Scout is done. "details" saves the product details
+ * pasted from the shop listing on an approved pick, and Scout researches
+ * again. Returns { decisions, progress }. Local only.
  */
 export async function POST(request: Request) {
   return handle(request, async () => {

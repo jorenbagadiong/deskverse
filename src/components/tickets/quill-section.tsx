@@ -22,6 +22,10 @@ import {
 } from "@/lib/orchestrator/model"
 import { RUNS_CHANGED_EVENT, runsEndpoint } from "@/lib/orchestrator/types"
 import {
+  PASTED_LISTING_LABEL,
+  PASTED_LISTING_URL,
+} from "@/lib/scout/listing-text"
+import {
   GENERATION_MODE_LABEL,
   quillEndpoint,
   scriptEndpoint,
@@ -199,7 +203,9 @@ function ScriptView({
                         const href = safeHref(e.sourceUrl)
                         const host = href
                           ? new URL(href).hostname
-                          : e.sourceUrl.slice(0, 60)
+                          : e.sourceUrl === PASTED_LISTING_URL
+                            ? PASTED_LISTING_LABEL
+                            : e.sourceUrl.slice(0, 60)
                         return (
                           <li key={e.key} data-evidence-key={e.key}>
                             {e.key} · {e.sourceKey}{" "}

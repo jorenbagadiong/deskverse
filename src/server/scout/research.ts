@@ -1,3 +1,10 @@
+import { createHash } from "node:crypto"
+
+import {
+  listingTextOf,
+  PASTED_LISTING_LABEL,
+  PASTED_LISTING_URL,
+} from "@/lib/scout/listing-text"
 import type {
   ReferenceKind,
   ResearchBrief,
@@ -29,8 +36,11 @@ import {
 /**
  * One product's research (DV-005A), from its frozen snapshot only.
  *
- * Reads the owner's reference URLs (manufacturer pages first, at most
- * `maxSources`), never the affiliate link; extracts passages and facts;
+ * Reads the product details the owner pasted from the shop listing, if
+ * any (see lib/scout/listing-text.ts: for shops like Shopee that only show
+ * a product with JavaScript), then the owner's reference URLs
+ * (manufacturer pages first, at most `maxSources`), never the affiliate
+ * link; extracts passages and facts;
  * optionally asks the local model for more candidate facts (validated);
  * then assesses every claim. Bounded by a per-product time and byte
  * budget. Outcomes:
@@ -46,6 +56,7 @@ export interface SnapshotProduct {
   affiliateUrl?: unknown
   description?: unknown
   specifications?: unknown
+  notes?: unknown
   references?: unknown
 }
 
@@ -151,11 +162,12 @@ export async function researchProduct(
       (a, b) =>
         (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) || a.i - b.i,
     )
-  if (refs.length === 0)
+  const listing = listingTextOf(product.notes)
+  if (refs.length === 0 && !listing)
     return {
       kind: "needs_input",
       message:
-        "No research references: add at least one public product page (the manufacturer's page is best) to this product, mark the ticket Ready, then start a new research run. The affiliate link isn't used as evidence.",
+        "No research references: paste the product details from the shop listing, or add a public product page (the manufacturer's page is best), then start a new research run. The affiliate link isn't used as evidence.",
       problems: [],
     }
 
@@ -167,6 +179,53 @@ export async function researchProduct(
   const sources: AnalysedSource[] = []
   let retryAfter: number | null = null
   let retryable = false
+
+  // The owner's copy of the listing text: read as a plain-text page the
+  // owner fetched for Scout. The owner says it's this product, so it isn't
+  // name-matched; a pasted page that is only a few words is not used.
+  if (listing) {
+    const body = Buffer.from(listing, "utf8")
+    const content = extractPlainText(listing)
+    const pasted = {
+      key: "S1",
+      position: refs.length,
+      referenceKind: "listing" as const,
+      label: PASTED_LISTING_LABEL,
+      requestedUrl: PASTED_LISTING_URL,
+      finalUrl: null,
+      title: content.title,
+      httpStatus: null,
+      contentType: "text/plain",
+      byteCount: body.byteLength,
+      contentSha256: createHash("sha256").update(body).digest("hex"),
+      retrievedAt: now().toISOString(),
+      transport: null,
+      modelFacts: [],
+    }
+    if (content.signals.visibleChars < 20)
+      sources.push({
+        ...pasted,
+        outcome: "no_content",
+        trust: trustFor("listing", false),
+        identified: false,
+        content: null,
+        productName: null,
+        detail: "The pasted listing details are too short to use.",
+      })
+    else
+      sources.push({
+        ...pasted,
+        outcome: "ok",
+        trust: trustFor("listing", true),
+        identified: true,
+        content,
+        productName: content.title,
+        detail: clip(
+          `Product details you pasted from the shop listing (Scout didn't fetch them)${content.facts.length ? `; ${content.facts.length} “Label: value” line${content.facts.length === 1 ? "" : "s"} found` : "; no “Label: value” lines found"}.`,
+          300,
+        ),
+      })
+  }
 
   for (const ref of refs) {
     if (ctx.signal.aborted) throw new ResearchCancelled("cancelled")
