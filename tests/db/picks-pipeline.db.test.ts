@@ -200,6 +200,7 @@ describe("approving a top pick starts the work", () => {
       latest.script?.document.scenes.length,
     )
     expect(latest.video).toBeNull()
+    expect(latest.scripts[0].videoStatus).toBe("none")
 
     // The owner uploads the Higgsfield MP4: a landscape one needs a fix,
     // then a vertical one replaces it and the pick says "Video uploaded".
@@ -232,7 +233,8 @@ describe("approving a top pick starts the work", () => {
     await upload(1080, 1920)
     const tall = (await advanceApprovedPicks(db, pool, root, on))[kettleKey]
     expect(tall).toMatchObject({ stage: "video-ready", problems: [] })
-    const after = await latestScripts(pool)
+    const after = await latestScripts(pool, null, { dataRoot: root })
+    expect(after.scripts[0].videoStatus).toBe("uploaded")
     expect(after.video).toMatchObject({
       width: 1080,
       height: 1920,

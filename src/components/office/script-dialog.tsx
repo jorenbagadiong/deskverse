@@ -15,6 +15,10 @@ import { FinishPanel } from "@/components/office/finish-panel"
 import { HiggsfieldPanel } from "@/components/tickets/higgsfield-panel"
 import { Button } from "@/components/ui/button"
 import type { QuillScript } from "@/lib/quill/types"
+import {
+  scriptVideoBadge,
+  type ScriptVideoStatus,
+} from "@/lib/quill/video-status"
 import { api, uploadFile } from "@/lib/tickets/client"
 import { assetEndpoint, productEndpoint } from "@/lib/tickets/types"
 import { cn } from "@/lib/utils"
@@ -36,6 +40,7 @@ interface Item {
   productName: string
   scriptVersion: number
   createdAt: string
+  videoStatus?: ScriptVideoStatus
 }
 
 interface OwnerVideo {
@@ -387,6 +392,7 @@ export function ScriptDialog({
                       {s.ticketNumber} · v{s.scriptVersion} ·{" "}
                       {when(s.createdAt)}
                     </span>
+                    <VideoBadge status={s.videoStatus ?? "none"} />
                   </button>
                 ))}
               </nav>
@@ -421,5 +427,27 @@ export function ScriptDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  )
+}
+
+/** "Video done", "Video uploaded" or "Old script" under a script's name. */
+function VideoBadge({ status }: { status: ScriptVideoStatus }) {
+  const badge = scriptVideoBadge(status)
+  if (!badge) return null
+  return (
+    <span
+      title={badge.title}
+      className={cn(
+        "mt-1 self-start rounded-full px-1.5 py-0.5 text-[0.65rem] font-semibold",
+        badge.tone === "done" &&
+          "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+        badge.tone === "pending" &&
+          "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+        badge.tone === "muted" && "bg-muted text-muted-foreground line-through",
+      )}
+    >
+      {badge.tone === "done" ? "✓ " : ""}
+      {badge.label}
+    </span>
   )
 }
