@@ -37,6 +37,7 @@ function candidate(over: Partial<TrendCandidate> = {}): TrendCandidate {
     alsoOn: [],
     details: null,
     affiliateUrl: null,
+    offerUrl: null,
     ...over,
   }
 }
@@ -215,6 +216,47 @@ describe("parsing the trend scan", () => {
       expect(ok.candidates[0].signals.rank).toBeNull()
       expect(ok.candidates[0].affiliateUrl).toBe("https://s.shopee.ph/AbC123")
       expect(ok.candidates[1].affiliateUrl).toBeNull()
+      expect(ok.candidates[0].offerUrl).toBeNull()
+    }
+    const offers = parseCandidates([
+      {
+        name: "From the shop link",
+        source: "shopee",
+        url: "https://shopee.ph/product/741175622/19379535175",
+        pricePhp: 109,
+        angle: null,
+      },
+      {
+        name: "Given",
+        source: "shopee",
+        url: "https://shopee.ph/x",
+        pricePhp: 99,
+        angle: null,
+        offerUrl: "https://affiliate.shopee.ph/offer/product_offer/42",
+      },
+      {
+        name: "Not Shopee Affiliate",
+        source: "shopee",
+        pricePhp: 99,
+        angle: null,
+        offerUrl: "https://evil.example/offer",
+      },
+      {
+        name: "TikTok",
+        source: "tiktok_shop",
+        url: "https://shopee.ph/product/1/2",
+        pricePhp: 99,
+        angle: null,
+      },
+    ])
+    expect(offers.ok).toBe(true)
+    if (offers.ok) {
+      expect(offers.candidates.map((c) => c.offerUrl)).toEqual([
+        "https://affiliate.shopee.ph/offer/product_offer/19379535175",
+        "https://affiliate.shopee.ph/offer/product_offer/42",
+        null,
+        null,
+      ])
     }
     const bad = parseCandidates([{ source: "lazada", angle: "beauty" }, 3])
     expect(bad.ok).toBe(false)

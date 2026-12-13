@@ -379,13 +379,17 @@ function ShopFilter({
   )
 }
 
-/** "View product" and the owner's own affiliate link, with a copy button. */
+/**
+ * "View product", the Shopee Affiliate offer page (to check the offer and ask
+ * for a sample) and the owner's own affiliate link, with a copy button.
+ */
 function PickLinks({ pick }: { pick: Pick }) {
   const c = pick.candidate
   const view = safeHref(c.url)
   const affiliate = safeHref(c.affiliateUrl)
+  const offer = safeHref(c.offerUrl)
   const [copied, setCopied] = useState(false)
-  if (!view && !affiliate) return null
+  if (!view && !affiliate && !offer) return null
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-normal">
       {view ? (
@@ -396,6 +400,18 @@ function PickLinks({ pick }: { pick: Pick }) {
           className="inline-flex items-center gap-1 text-muted-foreground underline"
         >
           View product
+          <ExternalLink aria-hidden="true" className="size-3" />
+        </a>
+      ) : null}
+      {offer ? (
+        <a
+          href={offer}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1 text-muted-foreground underline"
+          title="Shopee Affiliate offer details (check commission, ask for a sample)"
+        >
+          Offer details
           <ExternalLink aria-hidden="true" className="size-3" />
         </a>
       ) : null}
