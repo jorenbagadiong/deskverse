@@ -53,10 +53,13 @@ function DetailsField({
   value,
   onChange,
   autoFocus = false,
+  fromScan = false,
 }: {
   value: string
   onChange: (value: string) => void
   autoFocus?: boolean
+  /** The text came from the trend scan (the owner only checks it). */
+  fromScan?: boolean
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm font-medium">
@@ -72,10 +75,11 @@ function DetailsField({
         className={textareaClass}
       />
       <span className="text-xs font-normal text-muted-foreground">
-        Open the product in the Shopee or TikTok Shop app or website, then copy
-        the title, the Specifications and the Description, and paste them here.
-        Scout can&apos;t open those shop pages itself. Lines like “Capacity:
-        300ml” become facts Quill can use (it needs at least 2).
+        {fromScan
+          ? "Filled in from the trend scan, which read the shop's product page. Check it and fix anything wrong. "
+          : "Open the product in the Shopee or TikTok Shop app or website, then copy the title, the Specifications and the Description, and paste them here. Scout can't open those shop pages itself. "}
+        Lines like “Capacity: 300ml” become facts Quill can use (it needs at
+        least 2).
       </span>
     </label>
   )
@@ -475,14 +479,14 @@ export function PicksDialog({
     onApprove: (pick) => {
       setApproving(pick)
       setLink("")
-      setDetails("")
+      setDetails(pick.candidate.details ?? "")
       setFormError(null)
     },
     onSkip: (key) => void decide({ action: "skip", key }, setError),
     onUndo: (key) => void decide({ action: "undo", key }, setError),
     onDetails: (pick) => {
       setDetailsFor(pick)
-      setDetails("")
+      setDetails(pick.candidate.details ?? "")
       setFormError(null)
     },
   }
@@ -710,7 +714,11 @@ export function PicksDialog({
                     your password.
                   </span>
                 </label>
-                <DetailsField value={details} onChange={setDetails} />
+                <DetailsField
+                  value={details}
+                  onChange={setDetails}
+                  fromScan={Boolean(approving.candidate.details)}
+                />
                 <p className="rounded-lg bg-surface-sunken p-2 text-xs text-muted-foreground">
                   Deskverse creates the affiliate ticket for you (name, price,
                   shop, product link, your affiliate link and the product
@@ -760,7 +768,12 @@ export function PicksDialog({
                     research again. Pasting again replaces the old details.
                   </p>
                 </div>
-                <DetailsField value={details} onChange={setDetails} autoFocus />
+                <DetailsField
+                  value={details}
+                  onChange={setDetails}
+                  autoFocus
+                  fromScan={Boolean(detailsFor.candidate.details)}
+                />
                 {formError ? (
                   <p role="alert" className="text-sm text-destructive">
                     {formError}

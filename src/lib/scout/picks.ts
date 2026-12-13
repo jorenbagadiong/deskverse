@@ -75,7 +75,16 @@ export interface TrendCandidate {
     rank: number | null
   }
   notes: string | null
+  /**
+   * The listing's own text (title, specifications, description) as the
+   * trend scan read it from the shop's product page, for Scout (see
+   * lib/scout/listing-text.ts). Approve fills it in for the owner.
+   */
+  details: string | null
 }
+
+/** Longest `details` kept from a trend scan (tidied to LISTING_TEXT_MAX later). */
+export const PICK_DETAILS_MAX = 8_000
 
 export interface PickSettings {
   weekdayCount: number
@@ -351,6 +360,7 @@ export function parseCandidates(raw: unknown): ParseResult {
       },
       signals: { sold: num(sig.sold), rank: num(sig.rank) },
       notes: str(o.notes, 500),
+      details: str(o.details, PICK_DETAILS_MAX),
     })
   })
   return problems.length ? { ok: false, problems } : { ok: true, candidates }
