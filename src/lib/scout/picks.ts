@@ -462,3 +462,11 @@ export type PickProgress =
     }
   | { stage: "finished"; runId: string; scriptId: string; passed: boolean }
   | { stage: "approved"; runId: string; scriptId: string }
+
+/** A candidate's commission, as the affiliate offer page shows it. */
+export function commissionText(c: TrendCandidate): string {
+  const a = c.affiliate
+  if (!a.available) return "No affiliate yet"
+  const rate = a.ratePercent === null ? "Rate unknown" : `${a.ratePercent}%`
+  return a.commissionXtra ? `${rate} · Xtra` : rate
+}

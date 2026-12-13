@@ -2,11 +2,19 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Dialog } from "radix-ui"
-import { Check, ExternalLink, LoaderCircle, Upload, X } from "lucide-react"
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  LoaderCircle,
+  Upload,
+  X,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { LISTING_TEXT_MAX } from "@/lib/scout/listing-text"
 import {
+  commissionText,
   NICHE_ANGLE_LABEL,
   PICK_SOURCE_LABEL,
   SHOP_GROUP_LABEL,
@@ -371,6 +379,61 @@ function ShopFilter({
   )
 }
 
+/** "View product" and the owner's own affiliate link, with a copy button. */
+function PickLinks({ pick }: { pick: Pick }) {
+  const c = pick.candidate
+  const view = safeHref(c.url)
+  const affiliate = safeHref(c.affiliateUrl)
+  const [copied, setCopied] = useState(false)
+  if (!view && !affiliate) return null
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-normal">
+      {view ? (
+        <a
+          href={view}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1 text-muted-foreground underline"
+        >
+          View product
+          <ExternalLink aria-hidden="true" className="size-3" />
+        </a>
+      ) : null}
+      {affiliate ? (
+        <span className="inline-flex items-center gap-1">
+          <a
+            href={affiliate}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-1 text-muted-foreground underline"
+          >
+            Affiliate link
+            <ExternalLink aria-hidden="true" className="size-3" />
+          </a>
+          <button
+            type="button"
+            className="rounded p-0.5 text-muted-foreground hover:bg-muted"
+            aria-label={`Copy affiliate link for ${c.name}`}
+            title={copied ? "Copied" : "Copy affiliate link"}
+            onClick={() => {
+              void navigator.clipboard?.writeText(affiliate).then(() => {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1500)
+              })
+            }}
+          >
+            {copied ? (
+              <Check aria-hidden="true" className="size-3" />
+            ) : (
+              <Copy aria-hidden="true" className="size-3" />
+            )}
+          </button>
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
 function safeHref(url: string | null) {
   if (!url) return null
   try {
@@ -398,6 +461,7 @@ function PickTable({
             <th className="px-2 py-1.5 font-medium">#</th>
             <th className="px-2 py-1.5 font-medium">Product</th>
             <th className="px-2 py-1.5 font-medium">Price</th>
+            <th className="px-2 py-1.5 font-medium">Commission</th>
             <th className="px-2 py-1.5 font-medium">Shop</th>
             <th className="px-2 py-1.5 font-medium">Angle</th>
             <th className="px-2 py-1.5 font-medium">Why</th>
@@ -430,9 +494,16 @@ function PickTable({
                   ) : (
                     c.name
                   )}
+                  <PickLinks pick={p} />
                 </td>
                 <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
                   PHP {c.pricePhp.toLocaleString("en-US")}
+                </td>
+                <td
+                  className="px-2 py-1.5 whitespace-nowrap tabular-nums"
+                  data-pick-commission
+                >
+                  {commissionText(p.candidate)}
                 </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
                   <ShopCell pick={p} />

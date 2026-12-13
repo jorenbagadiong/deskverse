@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   BOTH_SHOPS_BONUS,
+  commissionText,
   DEFAULT_PICK_SETTINGS,
   parseCandidates,
   pickCountFor,
@@ -39,6 +40,26 @@ function candidate(over: Partial<TrendCandidate> = {}): TrendCandidate {
     ...over,
   }
 }
+
+describe("commission text", () => {
+  it("shows the rate, Xtra, or why there is none", () => {
+    const aff = (a: Partial<TrendCandidate["affiliate"]>) =>
+      candidate({
+        affiliate: {
+          available: true,
+          commissionXtra: false,
+          ratePercent: 10,
+          ...a,
+        },
+      })
+    expect(
+      commissionText(aff({ commissionXtra: true, ratePercent: 17.5 })),
+    ).toBe("17.5% · Xtra")
+    expect(commissionText(aff({}))).toBe("10%")
+    expect(commissionText(aff({ ratePercent: null }))).toBe("Rate unknown")
+    expect(commissionText(aff({ available: false }))).toBe("No affiliate yet")
+  })
+})
 
 describe("daily pick count", () => {
   it("is 10 on weekdays and 20 on Saturdays, in Manila time", () => {
