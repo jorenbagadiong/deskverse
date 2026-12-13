@@ -345,6 +345,30 @@ describe("GET /api/office/state", () => {
     expect(handoffsBetween(after, await readOfficeState(pool))).toEqual([])
   })
 
+  it("a question answered by a newer run on the same ticket stops asking", async () => {
+    await heartbeat(pool)
+    expect((await readOfficeState(pool)).employees.quill.status).toBe("waiting")
+    const rerun = await run(pool, ids.ticketA, "completed")
+    const redo = await task(
+      pool,
+      rerun,
+      ids.ticketA,
+      "quill.script",
+      "completed",
+    )
+    try {
+      const { quill, pixel } = (await readOfficeState(pool)).employees
+      expect(quill.status).not.toBe("waiting")
+      expect(quill.needsYou).toBeNull()
+      // Pixel's blocked task had no newer run, so it still waits.
+      expect(pixel.status).toBe("waiting")
+    } finally {
+      await pool.query("DELETE FROM worker_tasks WHERE id = $1", [redo])
+      await pool.query("DELETE FROM campaign_runs WHERE id = $1", [rerun])
+    }
+    expect((await readOfficeState(pool)).employees.quill.status).toBe("waiting")
+  })
+
   it("worker offline (not seen for 15 s): the pipeline idles in its offices", async () => {
     await pool.query(
       "UPDATE orchestrator_workers SET last_seen_at = now() - interval '1 minute'",
