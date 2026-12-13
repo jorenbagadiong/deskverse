@@ -149,7 +149,8 @@ export async function applyPickAction(
       ]
         .filter(Boolean)
         .join("\n"),
-      input.listingText ?? "",
+      // What the owner pasted, else what the trend scan read from the page.
+      input.listingText || candidate.details || "",
     ),
     references: reference,
   })

@@ -99,6 +99,14 @@ new column. Scout reads it first, as a plain-text **seller listing** source
 ("Pasted from the shop listing"), then still tries the reference links.
 See `src/lib/scout/listing-text.ts`.
 
+The trend scan can read these details for you: from a Shopee pick's
+Shopee Affiliate offer page, **View Product** leads to the
+`shopee.ph/product/<shop>/<item>` page, which opens normally in the
+owner's signed-in Chrome. The scan writes them to each product's
+`details` field (one `Label: value` per line, at most 8,000 characters),
+and Approve fills the field in, so the owner only checks it. If the owner
+leaves the field empty, Approve uses the scan's details.
+
 When Scout (or Quill) already stopped, the pick shows **Add product
 details**: paste them there and Scout researches again, then Quill.
 

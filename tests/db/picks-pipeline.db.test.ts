@@ -62,7 +62,11 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-const product = (name: string, url: string | null) => ({
+const product = (
+  name: string,
+  url: string | null,
+  details: string | null = null,
+) => ({
   name,
   source: "tiktok_shop",
   url,
@@ -72,6 +76,7 @@ const product = (name: string, url: string | null) => ({
   affiliate: { available: true, commissionXtra: false, ratePercent: 10 },
   signals: { sold: 9000, rank: 1 },
   notes: null,
+  details,
 })
 
 async function until<T>(
@@ -315,6 +320,67 @@ describe("approving a top pick starts the work", () => {
       })
       expect(ready.stage).toBe("script-ready")
       expect(await count()).toBe(3)
+    } finally {
+      await worker.stop()
+    }
+  }, 120_000)
+
+  it("uses the details the trend scan read from the shop page at Approve", async () => {
+    const view = await saveTrendScan(root, [
+      product(
+        "Lumen Desk Lamp L5 (scan)",
+        "https://js.example/lamp-l5-scan",
+        "Lumen Desk Lamp L5\nBrightness: 800 lumens\nColour temperature: 3000-6500K\nPower: 10 W",
+      ),
+    ])
+    const key = view.list!.picks[0].candidate.key
+    const on = { researchAvailable: true }
+    // The owner only pastes the affiliate link.
+    await applyPickAction(db, root, {
+      action: "approve",
+      key,
+      affiliateUrl: "https://go.affiliate.example/track?id=l5scan",
+    })
+    const decision = (await loadDecisions(root))[key]
+    if (decision?.status !== "approved") throw new Error("not approved")
+    const notes = (
+      await pool.query(
+        "SELECT notes FROM ticket_products WHERE ticket_id = $1",
+        [decision.ticketId],
+      )
+    ).rows[0].notes as string
+    expect(notes).toMatch(/pasted from the shop listing ---\nLumen Desk Lamp/)
+    const worker = new Worker({
+      pool,
+      registry: createRegistry({
+        verification: false,
+        production: [
+          createScoutHandler({
+            config: readScoutConfig({
+              DESKVERSE_SCOUT_RETRIEVAL: "on",
+              DESKVERSE_SCOUT_HOST_INTERVAL_MS: "0",
+            }),
+            network: testNetwork({ port: sites.port }),
+          }),
+          createQuillHandler({ pool, config: readQuillConfig({}) }),
+        ],
+      }),
+      leaseMs: 3_000,
+      pollMs: 50,
+      tickMs: 500,
+      log: () => {},
+      onTick: async () => {
+        await advanceApprovedPicks(db, pool, root, on)
+      },
+    }).start()
+    try {
+      const ready = await until(async () => {
+        const p = (await advanceApprovedPicks(db, pool, root, on))[key]
+        if (p.stage === "research-stopped" || p.stage === "script-stopped")
+          throw new Error(p.message)
+        return p.stage === "script-ready" ? p : null
+      })
+      expect(ready.stage).toBe("script-ready")
     } finally {
       await worker.stop()
     }
