@@ -1,11 +1,13 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
   CircleAlert,
   CircleCheck,
   Download,
   LoaderCircle,
+  Share2,
+  Smartphone,
   Sparkles,
   TriangleAlert,
 } from "lucide-react"
@@ -38,6 +40,7 @@ interface View {
   finish: {
     id: string
     createdAt: string
+    source: { assetId: string }
     subtitles: unknown[]
     output: { durationMs: number; hasAudio: boolean }
   } | null
@@ -118,6 +121,22 @@ export function FinishPanel({
     }
   }, [scriptId, videoAssetId])
 
+  // Pixel and Vera start by themselves once per uploaded video: when the
+  // panel first sees a video with no finish made from it. "Finish again"
+  // stays for a re-run; a failed run isn't retried until the video changes.
+  const autoStarted = useRef<string | null>(null)
+  const needsFinish =
+    view !== null &&
+    (view.finish === null || view.finish.source?.assetId !== videoAssetId)
+  useEffect(() => {
+    if (!needsFinish || busy !== null) return
+    if (autoStarted.current === videoAssetId) return
+    autoStarted.current = videoAssetId
+    void run("finish")
+    // run is stable enough here: it only reads state set before this point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsFinish, videoAssetId, busy])
+
   async function run(kind: "finish" | "approve") {
     setBusy(kind)
     setError(null)
@@ -167,11 +186,11 @@ export function FinishPanel({
               : "Finish with Pixel"}
         </Button>
       </div>
-      {!finish ? (
+      {!finish || busy === "finish" ? (
         <p className="text-xs text-muted-foreground">
           Pixel adds a subtitle for each scene and &quot;#ad · Made with
-          AI&quot; at the top, then Vera checks the result. This takes about as
-          long as the video.
+          AI&quot; at the top, then Vera checks the result. It starts by itself
+          when a video arrives and takes about as long as the video.
         </p>
       ) : null}
       {error ? (
@@ -301,8 +320,122 @@ export function FinishPanel({
               </ol>
             </div>
           ))}
+          <PhoneHandoff
+            videoUrl={fileUrl(scriptId, finish.id, "video.mp4")}
+            downloadUrl={fileUrl(
+              scriptId,
+              finish.id,
+              "video.mp4",
+              undefined,
+              true,
+            )}
+            caption={posts?.shopee_video ?? view.posts.shopee_video}
+          />
         </div>
       ) : null}
     </section>
+  )
+}
+
+const noSubscribe = () => () => {}
+
+/** Whether this browser can hand a video file to the system share window. */
+function canShareFiles() {
+  try {
+    const probe = new File([], "video.mp4", { type: "video/mp4" })
+    return (
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [probe] })
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Getting the finished video onto the phone, where TikTok and Shopee Video
+ * are posted from. "Send to phone" opens the computer's share window
+ * (Nearby Share, Phone Link, Messenger…) with the video, where the browser
+ * can share files; "Download" saves it on this computer otherwise.
+ */
+function PhoneHandoff({
+  videoUrl,
+  downloadUrl,
+  caption,
+}: {
+  videoUrl: string
+  downloadUrl: string
+  caption: string
+}) {
+  const [state, setState] = useState<"idle" | "busy" | "copied">("idle")
+  const [note, setNote] = useState<string | null>(null)
+  const canShare = useSyncExternalStore(noSubscribe, canShareFiles, () => false)
+
+  async function share() {
+    setNote(null)
+    setState("busy")
+    try {
+      const blob = await (await fetch(videoUrl, { cache: "no-store" })).blob()
+      const file = new File([blob], "video.mp4", { type: "video/mp4" })
+      await navigator.share({ files: [file], text: caption })
+      setState("idle")
+    } catch (error) {
+      setState("idle")
+      if (error instanceof DOMException && error.name === "AbortError") return
+      setNote("Sharing didn't work here. Use Download instead.")
+    }
+  }
+
+  async function copyCaption() {
+    try {
+      await navigator.clipboard.writeText(caption)
+      setState("copied")
+      setTimeout(() => setState("idle"), 2000)
+    } catch {
+      setNote("Couldn't copy. Select the post text above and copy it.")
+    }
+  }
+
+  return (
+    <div
+      data-testid="phone-handoff"
+      className="flex flex-col gap-1.5 rounded-md bg-surface-sunken p-2 text-xs"
+    >
+      <p className="flex items-center gap-1 font-medium">
+        <Smartphone className="size-3.5" aria-hidden="true" />
+        Get it on your phone
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {canShare ? (
+          <Button
+            size="xs"
+            disabled={state === "busy"}
+            onClick={() => void share()}
+          >
+            {state === "busy" ? (
+              <LoaderCircle className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Share2 aria-hidden="true" />
+            )}
+            Send to phone
+          </Button>
+        ) : null}
+        <Button asChild size="xs" variant={canShare ? "outline" : "default"}>
+          <a href={downloadUrl} download>
+            <Download aria-hidden="true" />
+            Download video
+          </a>
+        </Button>
+        <Button size="xs" variant="outline" onClick={() => void copyCaption()}>
+          {state === "copied" ? "Copied" : "Copy post text"}
+        </Button>
+      </div>
+      <p className="text-muted-foreground">
+        {canShare
+          ? "Send to phone opens your computer's share window: pick Nearby Share, Phone Link or a chat app, then save the video on your phone."
+          : "Download it, then send it to your phone (for example in a chat app to yourself) and save it to your Gallery."}
+      </p>
+      {note ? <p className="text-status-waiting">{note}</p> : null}
+    </div>
   )
 }
